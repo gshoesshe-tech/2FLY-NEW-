@@ -33,7 +33,7 @@ grant execute on function public.fulfillment_can_v1(text) to authenticated;
 drop policy if exists fulfillment_read_v1 on public.fulfillment_workflow_v1;
 create policy fulfillment_read_v1 on public.fulfillment_workflow_v1 for select to authenticated
   using ((public.fulfillment_can_v1('edit_orders') or public.fulfillment_can_v1('update_tracking'))
-    and exists(select 1 from public.orders o where o.id=order_id));
+    and exists(select 1 from public.orders o where o.id=fulfillment_workflow_v1.order_id));
 create or replace function public.fulfillment_next_id_v1()
 returns text language plpgsql security definer set search_path=public,pg_temp as $$
 declare n text;
@@ -50,7 +50,15 @@ begin
       raise exception 'Confirm Already Listed in Notebook before starting packing.';
     end if;
   end if;
+  if tg_op='UPDATE' and new.status::text in ('shipped','delivered') and old.status::text not in ('shipped','delivered')
+    and regexp_replace(lower(coalesce(new.fulfillment_method::text,'')),'[^a-z0-9]','','g') in ('jnt','jt') then
+    if nullif(trim(coalesce(new.tracking_number::text,'')),'') is null then raise exception 'Enter the actual J&T tracking number after scan.'; end if;
+    if not exists(select 1 from public.fulfillment_workflow_v1 f where f.order_id=new.id and f.pickup_at is not null) then
+      raise exception 'Confirm physical J&T pickup in Waybill before marking shipped.';
+    end if;
+  end if;
   if new.status::text='ready_to_ship' and regexp_replace(lower(coalesce(new.fulfillment_method::text,'')),'[^a-z0-9]','','g') in ('jnt','jt') then
+    if exists(select 1 from public.fulfillment_workflow_v1 f where f.order_id=new.id and f.shipment_id is not null) then return new; end if;
     insert into public.fulfillment_workflow_v1(order_id,shipment_id,shipment_created_at)
       values(new.id,public.fulfillment_next_id_v1(),now())
     on conflict(order_id) do update set

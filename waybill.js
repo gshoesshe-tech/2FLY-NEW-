@@ -45,6 +45,7 @@
   }
 
   function queueLabel(queue) {
+    if (queue === 'missing') return 'Needs waybill';
     if (queue === 'ready') return 'Awaiting pickup';
     if (queue === 'tracking') return 'Awaiting tracking';
     if (queue === 'shipped') return 'Shipped';
@@ -92,7 +93,8 @@
     const preset = TF.presetRange(q.preset);
     return orders.filter((order) => {
       if (!isJnt(order)) return false;
-      if (q.queue !== 'all' && queueOf(order) !== q.queue) return false;
+      const search = TF.$('wbSearch')?.value.trim() || '';
+      if (!search && q.queue !== 'all' && queueOf(order) !== q.queue) return false;
       if (q.status !== 'all' && simpleStatus(order) !== q.status) return false;
       if (!TF.dateInRange(order.order_date, preset.start, preset.end)) return false;
       const text = TF.$('wbSearch')?.value.trim().toLowerCase() || '';
@@ -211,12 +213,12 @@
       </section>
 
       <section class="waybill-section">
-        <div class="dialog-section-head"><div><h4>Barcode / waybill</h4><p class="muted">Upload the J&amp;T barcode now. Tracking does not need to be entered yet.</p></div>${order.waybill_storage_path ? '<button id="wbOpenFileBtn" class="btn small" type="button">Open file</button>' : ''}</div>
+        <div class="dialog-section-head"><div><h4>Barcode / waybill</h4><p class="muted">Optional barcode attachment for reference only; J&amp;T attaches the physical waybill at its hub.</p></div>${order.waybill_storage_path ? '<button id="wbOpenFileBtn" class="btn small" type="button">Open file</button>' : ''}</div>
         <div id="wbPreviewBox" class="waybill-preview-box">${order.waybill_storage_path ? '<div class="muted">Loading waybill preview…</div>' : '<div class="waybill-panel-empty">No waybill uploaded yet.</div>'}</div>
       </section>
 
       <section class="waybill-section">
-        <div class="dialog-section-head"><div><h4>Upload barcode</h4><p class="muted">Upload first. After staff scans the barcode, they can enter the J&amp;T tracking number here.</p></div></div>
+        <div class="dialog-section-head"><div><h4>Tracking and optional barcode file</h4><p class="muted">After J&amp;T picks up and scans the parcel, enter the actual tracking number and save as shipped. No file upload is required for shipping.</p></div></div>
         <form id="wbForm" class="form-grid cols-2">
           <label>J&amp;T tracking number <small>(after scan)</small><input id="wbTrackingInput" value="${TF.esc(order.tracking_number || '')}" placeholder="Scan / enter tracking later"></label>
           <label>Barcode / waybill file<input id="wbFileInput" type="file" accept="image/*,application/pdf"></label>
@@ -226,7 +228,7 @@
             <button class="btn" id="wbMarkShippedBtn" type="button" ${queueOf(order) === "tracking" ? "" : "disabled"}>Save tracking &amp; mark shipped</button>
             <button class="btn" id="wbCopyTrackingBtn" type="button">Copy tracking</button>
           </div>
-          <div class="span-2 muted small-note">Tracking is optional when uploading. It is only required before marking the parcel as shipped.</div>
+          <div class="span-2 muted small-note">Save barcode is optional. Use Save tracking &amp; mark shipped after the courier scan.</div>
         </form>
       </section>`;
 
@@ -320,7 +322,8 @@
     TF.setLoading(button, true, 'Marking…');
     try {
       const tracking = TF.$('wbTrackingInput').value.trim() || order.tracking_number || '';
-      if (!tracking) throw new Error('Add the J&T tracking number first.');
+      if (!tracking) throw new Error('Add the actual J&T tracking number first.');
+      if (!confirm('Confirm this is the actual tracking number after J&T scan, not the J&T order number?')) return;
       if (queueOf(order) !== 'tracking') throw new Error('Confirm J&T pickup first.');
       const result = await TF.state.supa.rpc('update_order_operations_v14', {
         p_order_id: order.id,
