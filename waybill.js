@@ -8,7 +8,7 @@
 
   const q = {
     search: 'all',
-    queue: 'all',
+    queue: 'missing',
     status: 'all',
     preset: 'all'
   };
@@ -37,12 +37,17 @@
   }
 
   function queueOf(order) {
-    if (simpleStatus(order) === 'delivered') return 'delivered';
-    return order.waybill_storage_path ? 'ready' : 'missing';
+    if (order.status === 'delivered') return 'delivered';
+    if (order.status === 'shipped') return 'shipped';
+    if (order.pickup_at) return 'tracking';
+    if (order.waybill_at) return 'ready';
+    return 'missing';
   }
 
   function queueLabel(queue) {
-    if (queue === 'ready') return 'Ready to scan';
+    if (queue === 'ready') return 'Awaiting pickup';
+    if (queue === 'tracking') return 'Awaiting tracking';
+    if (queue === 'shipped') return 'Shipped';
     if (queue === 'delivered') return 'Delivered';
     return 'Missing waybill';
   }
@@ -77,6 +82,8 @@
       order.phone,
       order.facebook_profile,
       order.tracking_number,
+      order.shipment_id,
+      order.jt_order_number,
       ...(itemMap.get(order.id) || []).map((item) => item.category)
     ].join(' ').toLowerCase();
   }
@@ -99,6 +106,8 @@
     TF.$('wbAllCount').textContent = jntOrders.length.toLocaleString();
     TF.$('wbMissingCount').textContent = jntOrders.filter((order) => queueOf(order) === 'missing').length.toLocaleString();
     TF.$('wbReadyCount').textContent = jntOrders.filter((order) => queueOf(order) === 'ready').length.toLocaleString();
+    TF.$('wbTrackingCount').textContent = jntOrders.filter(order=>queueOf(order)==='tracking').length.toLocaleString();
+    TF.$('wbShippedCount').textContent = jntOrders.filter(order=>queueOf(order)==='shipped').length.toLocaleString();
     TF.$('wbDeliveredCount').textContent = jntOrders.filter((order) => queueOf(order) === 'delivered').length.toLocaleString();
   }
 
@@ -110,7 +119,7 @@
       return `<tr class="waybill-row${selected}" data-waybill-row="${order.id}">
         <td>
           <strong>${TF.esc(order.order_number)}</strong>
-          <small>${TF.formatDate(order.order_date)}</small>
+          <small>${TF.esc(order.shipment_id || 'Historical order')}</small><small>${TF.formatDate(order.order_date)}</small>
         </td>
         <td>
           <strong>${TF.esc(order.customer_name || '—')}</strong>
@@ -188,6 +197,15 @@
       </div>
 
       <section class="waybill-section">
+        <h4>Internal shipment</h4>
+        <p><strong>${TF.esc(order.shipment_id || 'Historical order')}</strong></p>
+        ${order.waybill_at ? `<p>Waybill: ${TF.esc(order.waybill_name || 'Staff')} · ${TF.esc(order.waybill_at)}</p>` : ''}
+        ${order.pickup_at ? `<p>Pickup: ${TF.esc(order.pickup_name || 'Staff')} · ${TF.esc(order.pickup_at)}</p>` : ''}
+        ${queueOf(order)==='missing' ? `<label>J&amp;T order number (optional)<input id="wbJtOrder" placeholder="Order number before scan"></label><button class="btn primary" id="wbCreatedBtn" type="button">Mark Waybill Created</button>` : ''}
+        ${order.jt_order_number ? `<p>J&amp;T order number: ${TF.esc(order.jt_order_number)}</p>` : ''}
+        ${queueOf(order)==='ready' ? '<button class="btn primary" id="wbPickupBtn" type="button">Confirm J&amp;T Pickup</button>' : ''}
+      </section>
+      <section class="waybill-section">
         <div class="dialog-section-head"><h4>Order items</h4><button id="wbCopyItemsBtn" class="btn small" type="button">Copy order details</button></div>
         <div class="simple-lines">${items.map((item) => `<div class="simple-line"><strong>${TF.esc(item.category || 'Item')}</strong><span>${TF.num(item.quantity)} pcs • ${TF.money(item.line_total)}</span></div>`).join('') || '<div class="empty">No items</div>'}</div>
       </section>
@@ -205,13 +223,15 @@
           <label class="span-2">Internal note<textarea id="wbInternalNote" placeholder="Optional note, for example: waybill generated and ready to scan."></textarea></label>
           <div class="waybill-inline-actions span-2">
             <button class="btn primary" id="wbSaveBtn">Save barcode</button>
-            <button class="btn" id="wbMarkShippedBtn" type="button">Mark as shipped</button>
+            <button class="btn" id="wbMarkShippedBtn" type="button" ${queueOf(order) === "tracking" ? "" : "disabled"}>Save tracking &amp; mark shipped</button>
             <button class="btn" id="wbCopyTrackingBtn" type="button">Copy tracking</button>
           </div>
           <div class="span-2 muted small-note">Tracking is optional when uploading. It is only required before marking the parcel as shipped.</div>
         </form>
       </section>`;
 
+    TF.$('wbCreatedBtn')?.addEventListener('click',()=>shipmentAction(order,'waybill',TF.$('wbJtOrder')?.value));
+    TF.$('wbPickupBtn')?.addEventListener('click',()=>{if(confirm('Confirm this parcel was physically handed to J&T?')) shipmentAction(order,'pickup');});
     TF.$('wbCopyItemsBtn')?.addEventListener('click', () => {
       const text = `${order.order_number}\n${items.map((item) => `${item.category} — ${TF.num(item.quantity)} pcs — ${TF.money(item.line_total)}`).join('\n')}`;
       TF.copyText(text, 'Order details copied');
@@ -242,6 +262,17 @@
     }
   }
 
+  async function shipmentAction(order,action,jt=null) {
+    const button=TF.$(action==='waybill'?'wbCreatedBtn':'wbPickupBtn');
+    TF.setLoading(button,true,'Saving…');
+    try {
+      const result=await TF.state.supa.rpc('fulfillment_action_v1',{p_order_id:order.id,p_action:action,p_jt_order_number:jt||null});
+      if(result.error) throw result.error;
+      TF.toast(action==='waybill'?'Waybill created':'Pickup confirmed');
+      await load();
+    } catch(error){ TF.fail(error,'Shipment update failed'); }
+    finally{TF.setLoading(button,false);}
+  }
   async function uploadWaybill(file, orderId) {
     const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
     const path = `${TF.state.session.user.id}/orders/${orderId}/${TF.today()}-${crypto.randomUUID()}-${safe}`;
@@ -260,7 +291,7 @@
     const button = TF.$('wbSaveBtn');
     TF.setLoading(button, true, 'Saving…');
     try {
-      const tracking = TF.$('wbTrackingInput').value.trim();
+      const tracking = ['tracking','shipped','delivered'].includes(queueOf(order)) ? TF.$('wbTrackingInput').value.trim() : '';
       const file = TF.$('wbFileInput').files?.[0];
       const note = TF.$('wbInternalNote').value.trim();
       if (!file && !order.waybill_storage_path) throw new Error('Upload the J&T barcode / waybill first.');
@@ -290,7 +321,7 @@
     try {
       const tracking = TF.$('wbTrackingInput').value.trim() || order.tracking_number || '';
       if (!tracking) throw new Error('Add the J&T tracking number first.');
-      if (!order.waybill_storage_path) throw new Error('Upload the waybill file first.');
+      if (queueOf(order) !== 'tracking') throw new Error('Confirm J&T pickup first.');
       const result = await TF.state.supa.rpc('update_order_operations_v14', {
         p_order_id: order.id,
         p_status: 'shipped',
@@ -327,15 +358,14 @@
     // Pull the daily-ops view first, then identify J&T orders in the browser.
     // We intentionally avoid an exact server-side equality filter because older
     // records may contain values such as "J&T", "JNT", or "jnt".
-    const viewResult = await TF.state.supa
-      .from('v_daily_ops_orders_v16')
-      .select('*')
-      .order('order_date', { ascending: false })
-      .limit(5000);
-
-    if (viewResult.error) throw viewResult.error;
-
-    const baseRows = (viewResult.data || []).filter((row) => isJnt(row));
+    const all=[];
+    for(let from=0;;from+=1000){
+      const result=await TF.state.supa.from('v_daily_ops_orders_v16').select('*').in('status',['ready_to_ship','shipped','delivered']).order('order_date',{ascending:true}).order('id',{ascending:true}).range(from,from+999);
+      if(result.error) throw result.error;
+      all.push(...(result.data||[]));
+      if((result.data||[]).length<1000) break;
+    }
+    const baseRows=all.filter(isJnt);
     const ids = baseRows.map((row) => row.id).filter(Boolean);
 
     if (!ids.length) {
@@ -348,7 +378,7 @@
 
     // Query in small chunks so a large number of orders cannot create an
     // oversized Supabase URL / 400 Bad Request.
-    const [orderRows, itemRows] = await Promise.all([
+    const [orderRows, itemRows, workflowRows] = await Promise.all([
       loadRowsInChunks(
         'orders',
         'id,waybill_storage_path,waybill_uploaded_at,waybill_uploaded_by,tracking_number,fulfillment_method,status',
@@ -360,7 +390,8 @@
         'order_id,category_id,quantity,line_total,line_number',
         'order_id',
         ids
-      )
+      ),
+      loadRowsInChunks('fulfillment_workflow_v1','*','order_id',ids)
     ]);
 
     const orderExtras = new Map(orderRows.map((row) => [row.id, row]));
@@ -380,7 +411,8 @@
       });
 
     itemMap = nextItemMap;
-    orders = baseRows.map((row) => ({ ...row, ...(orderExtras.get(row.id) || {}) }));
+    const workflow = new Map(workflowRows.map(row=>[row.order_id,row]));
+    orders = baseRows.map((row) => ({ ...row, ...(orderExtras.get(row.id) || {}), ...(workflow.get(row.id)||{}) }));
     refreshCounts();
     renderTable();
   }
