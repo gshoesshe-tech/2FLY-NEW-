@@ -3,6 +3,7 @@
   const TF = window.TwoFly;
   let orders = [];
   let packingOwners = new Map();
+  let listing = new Map();
 
   function isPaid(order) {
     return ['paid', 'overpaid'].includes(String(order.payment_status || '').toLowerCase()) && TF.num(order.pending_payment_count) <= 0;
@@ -20,7 +21,7 @@
   }
 
   function queueStage(order) {
-    return order.status === 'packing' ? 'packing' : 'needs';
+    return order.status === 'packing' ? 'packing' : listing.get(order.id)?.listed_at ? 'needs' : 'unlisted';
   }
 
   function ageBase(order) {
@@ -80,6 +81,7 @@
     const needs = orders.filter((order) => queueStage(order) === 'needs').length;
     const active = orders.filter((order) => queueStage(order) === 'packing').length;
     const overdue = orders.filter(isOverdue).length;
+    TF.$('packingUnlistedCount').textContent = orders.filter(order => queueStage(order) === 'unlisted').length.toLocaleString();
     TF.$('packingNeedsCount').textContent = needs.toLocaleString();
     TF.$('packingActiveCount').textContent = active.toLocaleString();
     TF.$('packingOverdueCount').textContent = overdue.toLocaleString();
@@ -91,6 +93,9 @@
     if (order.status === 'packing') {
       const owner = packingOwners.get(order.id);
       return `<div class="packing-action-stack">${owner ? `<span class="packing-owner">Packing by ${TF.esc(owner.name)}</span>` : ''}<button class="btn primary small" data-packing-action="packed" data-id="${order.id}">Mark Packed</button><a class="btn small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View</a></div>`;
+    }
+    if (queueStage(order) === 'unlisted') {
+      return `<div class="packing-action-stack"><button class="btn primary small" data-packing-action="list" data-id="${order.id}">Already Listed in Notebook</button><a class="btn small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View</a></div>`;
     }
     if (!hasFulfillment(order)) {
       return `<div class="packing-action-stack"><a class="btn primary small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">Set Fulfillment</a><span class="muted">Required before packing starts</span></div>`;
@@ -110,7 +115,7 @@
         <td data-label="Customer"><strong>${TF.esc(order.customer_name || '—')}</strong><small>${TF.esc(order.phone || '')}</small></td>
         <td data-label="Fulfillment">${TF.esc(fulfillmentText(order))}</td>
         <td data-label="Pieces"><strong>${TF.num(order.total_quantity).toLocaleString()}</strong></td>
-        <td data-label="Stage"><span class="packing-stage ${stage === 'packing' ? 'active' : 'needs'}">${stage === 'packing' ? 'PACKING' : 'NEEDS PACKING'}</span>${owner && stage === 'packing' ? `<small>${TF.esc(owner.name)}</small>` : ''}</td>
+        <td data-label="Stage"><span class="packing-stage ${stage === 'packing' ? 'active' : 'needs'}">${stage === 'packing' ? 'PACKING' : stage === 'unlisted' ? 'NOT LISTED' : 'LISTED / NEEDS PACKING'}</span>${listing.get(order.id)?.listed_at ? `<small>Listed by ${TF.esc(listing.get(order.id).listed_name || 'Staff')} · ${TF.esc(TF.formatDate(listing.get(order.id).listed_at))}</small>` : ''}${owner && stage === 'packing' ? `<small>${TF.esc(owner.name)}</small>` : ''}</td>
         <td data-label="Age"><span class="packing-age ${ageTone(order)}">${TF.esc(ageLabel(order))}</span><small>${TF.formatDate(ageBase(order))}</small></td>
         <td data-label="Action">${actionHtml(order)}</td>
       </tr>`;
@@ -169,6 +174,9 @@
     TF.setLoading(button, true, 'Checking…');
     try {
       const current = await freshOrder(order.id);
+      const listed = await TF.state.supa.from('fulfillment_workflow_v1').select('listed_at').eq('order_id',order.id).maybeSingle();
+      if (listed.error) throw listed.error;
+      if (!listed.data?.listed_at) throw new Error('Confirm Already Listed in Notebook first.');
       if (current.status === 'packing') throw new Error('Another staff member already started packing this order. Refresh the queue.');
       if (!['confirmed', 'ready_to_pack'].includes(current.status)) throw new Error('This order is no longer waiting for packing. Refresh the queue.');
       if (!isPaid(current)) throw new Error('Payment must be fully verified before packing starts.');
@@ -210,6 +218,16 @@
     const order = orders.find((row) => row.id === button.dataset.id);
     if (!order) return;
     try {
+      if (button.dataset.packingAction === 'list') {
+        if (!confirm('Confirm this order is written in the preparing notebook?')) return;
+        TF.setLoading(button,true,'Saving…');
+        try {
+          const result = await TF.state.supa.rpc('fulfillment_action_v1',{p_order_id:order.id,p_action:'list'});
+          if (result.error) throw result.error;
+          TF.toast('Listed for preparation');
+          await load();
+        } finally { TF.setLoading(button,false); }
+      }
       if (button.dataset.packingAction === 'start') await startPacking(order, button);
       if (button.dataset.packingAction === 'packed') await markPacked(order, button);
     } catch (error) {
@@ -241,6 +259,13 @@
       order.status === 'packing' ||
       (['confirmed', 'ready_to_pack'].includes(order.status) && isPaid(order) && TF.num(order.shortage_quantity) <= 0)
     );
+    const nextListing = new Map();
+    for(let i=0;i<orders.length;i+=100){
+      const result=await TF.state.supa.from('fulfillment_workflow_v1').select('order_id,listed_at,listed_name').in('order_id',orders.slice(i,i+100).map(o=>o.id));
+      if(result.error) throw result.error;
+      for(const row of result.data||[]) nextListing.set(row.order_id,row);
+    }
+    listing=nextListing;
     await loadPackingOwners();
     render();
   }

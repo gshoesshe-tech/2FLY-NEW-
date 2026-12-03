@@ -21,7 +21,7 @@
     <header class="topbar">
       <div>
         <h2>Waybill</h2>
-        <p>J&amp;T orders only. Upload the barcode first. Staff can add the tracking number after the barcode is scanned.</p>
+        <p>Packed J&amp;T orders only. Create waybill, confirm pickup, then add tracking after J&amp;T scans the parcel.</p>
       </div>
       <div class="top-actions">
         <button id="refreshBtn" class="btn">Refresh</button>
@@ -31,7 +31,9 @@
       <section class="kpi-grid four">
         <a class="kpi clickable" data-queue-card="all"><span>All J&amp;T orders</span><strong id="wbAllCount">0</strong></a>
         <a class="kpi clickable" data-queue-card="missing"><span>Missing waybill</span><strong id="wbMissingCount">0</strong></a>
-        <a class="kpi clickable" data-queue-card="ready"><span>Ready to scan</span><strong id="wbReadyCount">0</strong></a>
+        <a class="kpi clickable" data-queue-card="ready"><span>Awaiting pickup</span><strong id="wbReadyCount">0</strong></a>
+        <a class="kpi clickable" data-queue-card="tracking"><span>Awaiting tracking</span><strong id="wbTrackingCount">0</strong></a>
+        <a class="kpi clickable" data-queue-card="shipped"><span>Shipped</span><strong id="wbShippedCount">0</strong></a>
         <a class="kpi clickable" data-queue-card="delivered"><span>Delivered</span><strong id="wbDeliveredCount">0</strong></a>
       </section>
 
@@ -39,7 +41,7 @@
         <div class="card-head filters-head">
           <div>
             <h3>Waybill queue</h3>
-            <p>Search the order and upload the barcode first. Tracking can be entered later after staff scans it.</p>
+            <p>Internal shipment IDs are generated automatically. Barcode upload is optional; tracking is entered after courier pickup and scan.</p>
           </div>
         </div>
         <div class="waybill-filter-bar">
@@ -51,8 +53,10 @@
             <span>Queue</span>
             <select id="wbQueueFilter">
               <option value="all">All</option>
-              <option value="missing">Missing Waybill</option>
-              <option value="ready">Ready to Scan</option>
+              <option value="missing" selected>Needs Waybill</option>
+              <option value="ready">Awaiting Pickup</option>
+              <option value="tracking">Awaiting Tracking</option>
+              <option value="shipped">Shipped</option>
               <option value="delivered">Delivered</option>
             </select>
           </label>
