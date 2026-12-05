@@ -1131,7 +1131,8 @@ Thank you for ordering!`
       `<div><span>Verified</span><strong>${TF.money(verified)}</strong></div>` +
       `<div><span>Already for verification</span><strong>${TF.money(submittedExisting)}</strong></div>` +
       `<div><span>New payment tabs</span><strong>${TF.money(draft)}</strong></div>` +
-      `<div><span>Verified balance</span><strong>${TF.money(remaining)}</strong></div>`;
+      `<div><span>Verified balance</span><strong>${TF.money(remaining)}</strong></div>` +
+      `<div><span>Available for new tabs</span><strong>${TF.money(Math.max(remaining - submittedExisting, 0))}</strong></div>`;
   }
 
   function activatePaymentSlot(slot) {
@@ -1246,9 +1247,13 @@ Thank you for ordering!`
     if (used + slots.length > 5) { TF.toast('Maximum 5 active payment records per order', true); return; }
 
     const remaining = Math.max(TF.num(activeOrder.remaining_balance), 0);
+    const alreadySubmitted = activePaymentRecords
+      .filter((payment) => payment.status === 'submitted')
+      .reduce((sum, payment) => sum + TF.num(payment.amount), 0);
+    const availableForNew = Math.max(remaining - alreadySubmitted, 0);
     const totalDraft = slots.reduce((sum, slot) => sum + TF.num(slot.amount), 0);
-    if (totalDraft > remaining + 0.02) {
-      TF.toast(`New payments total ${TF.money(totalDraft)} but verified balance is only ${TF.money(remaining)}`, true);
+    if (totalDraft > availableForNew + 0.02) {
+      TF.toast(`New payments total ${TF.money(totalDraft)} but only ${TF.money(availableForNew)} remains after pending verification payments`, true);
       return;
     }
 
