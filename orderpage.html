@@ -23,6 +23,13 @@
 <header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-edit-orders" href="./packing.html">Packing Queue</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
 <main class="page"><div class="page-guide compact-guide"><strong>Orders = records.</strong> See the current status, use the next-action button, or open the order for complete details.</div>
 
+<div class="order-workflow-tabs">
+  <button class="order-workflow-tab active" type="button" data-order-workflow="all">All Orders <span id="ordersTabAll">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="late">Late Input <span id="ordersTabLate">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="hold">Needs Attention <span id="ordersTabHold">0</span></button>
+</div>
+
 <article class="card">
 <div class="card-head filters-head">
 <div><h3>All orders</h3><p>Filter by the exact order, payment, shipped, or delivered date.</p></div>
