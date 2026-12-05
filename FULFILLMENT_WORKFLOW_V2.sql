@@ -32,6 +32,7 @@ create table if not exists public.fulfillment_shipments_v2 (
   shipment_id text not null unique,
   status text not null default 'needs_waybill'
     check (status in ('needs_waybill','awaiting_pickup','awaiting_tracking','shipped','delivered')),
+  historical_import boolean not null default false,
   jt_order_number text,
   tracking_number text,
   waybill_storage_path text,
@@ -511,7 +512,7 @@ for each row execute function public.fulfillment_order_guard_v2();
 -- Existing ready-to-ship and historical shipped/delivered J&T orders receive one
 -- internal shipment row so universal search includes existing history.
 -- We do NOT invent waybill, pickup, shipped, or delivered timestamps.
-insert into public.fulfillment_shipments_v2(order_id,parcel_number,shipment_id,status,tracking_number)
+insert into public.fulfillment_shipments_v2(order_id,parcel_number,shipment_id,status,tracking_number,historical_import)
 select
   o.id,
   1,
@@ -521,7 +522,8 @@ select
     when o.status::text='shipped' then 'shipped'
     else 'needs_waybill'
   end,
-  nullif(trim(coalesce(o.tracking_number::text,'')),'')
+  nullif(trim(coalesce(o.tracking_number::text,'')),''),
+  o.status::text in ('shipped','delivered')
 from public.orders o
 where o.status::text in ('ready_to_ship','shipped','delivered')
   and regexp_replace(lower(coalesce(o.fulfillment_method::text,'')),'[^a-z0-9]','','g') in ('jnt','jt')
