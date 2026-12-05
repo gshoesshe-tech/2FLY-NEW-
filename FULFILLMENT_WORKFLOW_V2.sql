@@ -543,6 +543,19 @@ begin
   if active_count >= 5 then
     raise exception 'Maximum 5 active payment records per order';
   end if;
+
+  if lower(coalesce(new.payment_method::text,''))='gcash'
+     and nullif(trim(coalesce(new.reference_number::text,'')),'') is not null
+     and exists(
+       select 1 from public.payments p
+       where coalesce(p.status::text,'')<>'rejected'
+         and lower(coalesce(p.payment_method::text,''))='gcash'
+         and regexp_replace(lower(coalesce(p.reference_number::text,'')),'[^a-z0-9]','','g')
+             =regexp_replace(lower(new.reference_number::text),'[^a-z0-9]','','g')
+     ) then
+    raise exception 'This GCash reference number is already used on another payment';
+  end if;
+
   return new;
 end;
 $;
