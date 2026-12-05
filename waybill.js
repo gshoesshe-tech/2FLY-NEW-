@@ -31,7 +31,7 @@
   }
 
   function invoiceMissing(row) {
-    return ['shipped','delivered'].includes(String(row.order_status || '')) && !row.invoice_sent_at;
+    return !row.historical_import && ['shipped','delivered'].includes(String(row.order_status || '')) && !row.invoice_sent_at;
   }
 
   function searchText(row) {
