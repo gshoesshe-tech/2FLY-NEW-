@@ -83,16 +83,15 @@
 <div class="payment-submission-list" id="paymentSubmissionsList"></div>
 </section>
 <section class="dialog-section" id="addPaymentSection">
-<div class="dialog-section-head"><div><h4>Submit payment for verification</h4><p class="muted">The payment will not reserve stock until an authorized verifier confirms it.</p></div><span class="pill warn" id="detailBalance"></span></div>
-<form class="form-grid cols-3" id="addPaymentForm">
-<label>Payment date<input id="addPaymentDate" required="" type="date"/></label>
-<label>Amount sent<input id="addPaymentAmount" min="0.01" required="" step="0.01" type="number"/></label>
-<label>Claimed account<select id="addPaymentAccount" required=""></select></label>
-<label>Method<select id="addPaymentMethod"><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
-<label>Reference<input id="addPaymentReference" placeholder="Required for GCash"/></label>
-<label>Proof<input accept="image/*,application/pdf" id="addPaymentProof" type="file"/><small class="field-help">Image screenshots are compressed automatically before upload.</small></label>
-<label class="span-3">Submission note<textarea id="addPaymentNotes" placeholder="Optional note for the account handler"></textarea></label>
-<button class="btn primary span-3">Submit for Verification</button>
+<div class="dialog-section-head">
+  <div><h4>Submit partial payments for verification</h4><p class="muted">Enter up to 5 separate payments per order. Each transfer keeps its own account, reference, and proof.</p></div>
+  <span class="pill warn" id="detailBalance"></span>
+</div>
+<div id="paymentBatchSummary" class="payment-batch-summary"></div>
+<div id="paymentSlotTabs" class="payment-slot-tabs"></div>
+<form id="paymentBatchForm">
+  <div id="paymentSlotPanels"></div>
+  <button class="btn primary" id="submitPaymentBatchBtn" type="submit">Submit Payments for Verification</button>
 </form>
 </section>
 <section class="dialog-section perm-update-tracking">
