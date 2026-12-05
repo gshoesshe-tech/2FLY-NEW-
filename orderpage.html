@@ -23,6 +23,13 @@
 <header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-edit-orders" href="./packing.html">Packing Queue</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
 <main class="page"><div class="page-guide compact-guide"><strong>Orders = records.</strong> See the current status, use the next-action button, or open the order for complete details.</div>
 
+<div class="order-workflow-tabs">
+  <button class="order-workflow-tab active" type="button" data-order-workflow="all">All Orders <span id="ordersTabAll">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="late">Late Input <span id="ordersTabLate">0</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="hold">Needs Attention <span id="ordersTabHold">0</span></button>
+</div>
+
 <article class="card">
 <div class="card-head filters-head">
 <div><h3>All orders</h3><p>Filter by the exact order, payment, shipped, or delivered date.</p></div>
@@ -83,16 +90,15 @@
 <div class="payment-submission-list" id="paymentSubmissionsList"></div>
 </section>
 <section class="dialog-section" id="addPaymentSection">
-<div class="dialog-section-head"><div><h4>Submit payment for verification</h4><p class="muted">The payment will not reserve stock until an authorized verifier confirms it.</p></div><span class="pill warn" id="detailBalance"></span></div>
-<form class="form-grid cols-3" id="addPaymentForm">
-<label>Payment date<input id="addPaymentDate" required="" type="date"/></label>
-<label>Amount sent<input id="addPaymentAmount" min="0.01" required="" step="0.01" type="number"/></label>
-<label>Claimed account<select id="addPaymentAccount" required=""></select></label>
-<label>Method<select id="addPaymentMethod"><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
-<label>Reference<input id="addPaymentReference" placeholder="Required for GCash"/></label>
-<label>Proof<input accept="image/*,application/pdf" id="addPaymentProof" type="file"/><small class="field-help">Image screenshots are compressed automatically before upload.</small></label>
-<label class="span-3">Submission note<textarea id="addPaymentNotes" placeholder="Optional note for the account handler"></textarea></label>
-<button class="btn primary span-3">Submit for Verification</button>
+<div class="dialog-section-head">
+  <div><h4>Submit partial payments for verification</h4><p class="muted">Enter up to 5 separate payments per order. Each transfer keeps its own account, reference, and proof.</p></div>
+  <span class="pill warn" id="detailBalance"></span>
+</div>
+<div id="paymentBatchSummary" class="payment-batch-summary"></div>
+<div id="paymentSlotTabs" class="payment-slot-tabs"></div>
+<form id="paymentBatchForm">
+  <div id="paymentSlotPanels"></div>
+  <button class="btn primary" id="submitPaymentBatchBtn" type="submit">Submit Payments for Verification</button>
 </form>
 </section>
 <section class="dialog-section perm-update-tracking">

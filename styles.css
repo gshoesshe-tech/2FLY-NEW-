@@ -624,3 +624,49 @@ body[data-page="orders"] .order-filter-panel{grid-template-columns:repeat(5,minm
 
 .order-count-meta{display:flex;align-items:flex-end;gap:8px;flex-direction:column}
 @media(max-width:640px){.order-count-meta{align-items:flex-start}}
+
+
+/* FULFILLMENT WORKFLOW V2 */
+.shipment-kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.shipment-kpis .kpi,.packing-kpis .kpi{width:100%;text-align:left;border:1px solid var(--border);background:var(--panel);color:inherit}
+.shipment-filter-bar,.payment-center-filters{display:grid;grid-template-columns:minmax(220px,2fr) repeat(4,minmax(140px,1fr)) auto;gap:10px;align-items:end}
+.shipment-bulk-actions{display:flex;gap:8px;flex-wrap:wrap}
+.shipment-inline-tracking{min-width:170px}
+.shipment-table td small{display:block;margin-top:4px}
+.warn-text{color:var(--warning,#f59e0b)}
+.packing-late-input{color:var(--warning,#f59e0b);font-weight:800}
+.payment-verification-grid{display:grid;gap:12px;padding:14px}
+.payment-review-card{border:1px solid var(--border);background:var(--panel);border-radius:12px;padding:14px;display:grid;gap:12px}
+.payment-review-head,.payment-review-order,.payment-review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.payment-review-head>div{display:flex;align-items:center;gap:8px}
+.payment-review-head strong{font-size:24px}
+.payment-review-order{align-items:flex-start;flex-direction:column}
+.payment-review-actions{justify-content:flex-end}
+.payment-slot-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px}
+.payment-slot-tab{border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:9px;padding:9px 12px;font-weight:800;cursor:pointer}
+.payment-slot-tab.active{background:var(--accent);color:white;border-color:var(--accent)}
+.payment-slot-panel{border:1px solid var(--border);background:var(--panel-2,var(--panel));border-radius:12px;padding:14px;margin-bottom:12px}
+.payment-batch-summary{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:8px;margin:10px 0}
+.payment-batch-summary>div{border:1px solid var(--border);border-radius:9px;padding:10px;display:grid;gap:4px}
+.payment-batch-summary span{font-size:11px;color:var(--muted);font-weight:700}
+.payment-batch-summary strong{font-size:15px}
+.order-workflow-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.order-workflow-tab{border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:9px;padding:9px 12px;font-weight:800;cursor:pointer}
+.order-workflow-tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.order-ops-badge{display:inline-flex;align-items:center;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:800;margin-top:4px}
+.order-ops-badge.late{background:rgba(245,158,11,.14);color:#f59e0b}
+.order-ops-badge.delay{background:rgba(239,68,68,.14);color:#ef4444}
+.order-ops-badge.hold{background:rgba(168,85,247,.14);color:#a855f7}
+
+@media(max-width:1100px){
+  .shipment-filter-bar,.payment-center-filters{grid-template-columns:repeat(2,minmax(180px,1fr))}
+  .payment-batch-summary{grid-template-columns:repeat(2,minmax(120px,1fr))}
+}
+@media(max-width:700px){
+  .shipment-filter-bar,.payment-center-filters{grid-template-columns:1fr}
+  .shipment-bulk-actions,.payment-review-actions{width:100%}
+  .shipment-bulk-actions .btn,.payment-review-actions .btn{flex:1 1 140px}
+  .payment-batch-summary{grid-template-columns:1fr 1fr}
+  .payment-slot-tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}
+  .payment-slot-tab{white-space:nowrap}
+}

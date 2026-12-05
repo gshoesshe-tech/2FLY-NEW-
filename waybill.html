@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Waybill | 2FLY</title>
+  <title>Shipment Management | 2FLY</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js"></script>
@@ -13,81 +13,70 @@
 <div id="toast" class="toast"></div>
 <div class="app-shell">
   <aside class="sidebar">
-    <div class="side-brand"><div class="logo small">2F</div><div><strong>2FLY Daily Ops</strong><span>Orders • Stock • Tracking</span></div></div>
+    <div class="side-brand"><div class="logo small">2F</div><div><strong>2FLY Daily Ops</strong><span>Orders • Sales • Tracking</span></div></div>
     <nav></nav>
     <div class="side-user"><span id="userEmail">—</span><strong id="userRole">—</strong><button id="logoutBtn" class="btn ghost">Log out</button></div>
   </aside>
   <section class="workspace">
     <header class="topbar">
       <div>
-        <h2>Waybill</h2>
-        <p>J&amp;T orders only. Upload the barcode first. Staff can add the tracking number after the barcode is scanned.</p>
+        <h2>Shipment Management</h2>
+        <p>J&amp;T parcels move from waybill → pickup → tracking → shipped. Internal shipment IDs are never customer tracking numbers.</p>
       </div>
-      <div class="top-actions">
-        <button id="refreshBtn" class="btn">Refresh</button>
-      </div>
+      <div class="top-actions"><button id="refreshBtn" class="btn">Refresh</button></div>
     </header>
+
     <main class="page">
-      <section class="kpi-grid four">
-        <a class="kpi clickable" data-queue-card="all"><span>All J&amp;T orders</span><strong id="wbAllCount">0</strong></a>
-        <a class="kpi clickable" data-queue-card="missing"><span>Missing waybill</span><strong id="wbMissingCount">0</strong></a>
-        <a class="kpi clickable" data-queue-card="ready"><span>Ready to scan</span><strong id="wbReadyCount">0</strong></a>
-        <a class="kpi clickable" data-queue-card="delivered"><span>Delivered</span><strong id="wbDeliveredCount">0</strong></a>
+      <section class="kpi-grid shipment-kpis">
+        <button class="kpi clickable danger" type="button" data-shipment-queue="needs_waybill"><span>Needs Waybill</span><strong id="shipNeedsWaybill">0</strong></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_pickup"><span>Awaiting Pickup</span><strong id="shipAwaitingPickup">0</strong></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_tracking"><span>Awaiting Tracking</span><strong id="shipAwaitingTracking">0</strong></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="shipped"><span>Shipped</span><strong id="shipShipped">0</strong></button>
+        <button class="kpi clickable warn" type="button" data-shipment-queue="invoice_not_sent"><span>Invoice Not Sent</span><strong id="shipInvoiceMissing">0</strong></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="delivered"><span>Delivered</span><strong id="shipDelivered">0</strong></button>
+        <button class="kpi clickable danger" type="button" data-shipment-queue="overdue"><span>Overdue</span><strong id="shipOverdue">0</strong></button>
       </section>
 
       <article class="card">
-        <div class="card-head filters-head">
-          <div>
-            <h3>Waybill queue</h3>
-            <p>Search the order and upload the barcode first. Tracking can be entered later after staff scans it.</p>
-          </div>
-        </div>
-        <div class="waybill-filter-bar">
-          <label>
-            <span>Search</span>
-            <input id="wbSearch" placeholder="Search customer, order number, phone, tracking">
-          </label>
-          <label>
-            <span>Queue</span>
-            <select id="wbQueueFilter">
-              <option value="all">All</option>
-              <option value="missing">Missing Waybill</option>
-              <option value="ready">Ready to Scan</option>
+        <div class="card-body shipment-filter-bar">
+          <label>Universal search<input id="shipmentSearch" placeholder="Customer, phone, order #, shipment ID, J&T order #, tracking"></label>
+          <label>Queue
+            <select id="shipmentQueue">
+              <option value="needs_waybill">Needs Waybill</option>
+              <option value="awaiting_pickup">Awaiting Pickup</option>
+              <option value="awaiting_tracking">Awaiting Tracking</option>
+              <option value="shipped">Shipped</option>
+              <option value="invoice_not_sent">Invoice Not Sent</option>
               <option value="delivered">Delivered</option>
+              <option value="overdue">Overdue</option>
+              <option value="all">All Shipments</option>
             </select>
           </label>
-          <label>
-            <span>Main status</span>
-            <select id="wbStatusFilter">
-              <option value="all">All</option>
-              <option value="pending">Pending</option>
-              <option value="processing">Processing</option>
-              <option value="delivered">Delivered</option>
+          <label>Order date from<input id="shipmentDateStart" type="date"></label>
+          <label>Order date to<input id="shipmentDateEnd" type="date"></label>
+          <label>Sort
+            <select id="shipmentSort">
+              <option value="oldest">Oldest Order First</option>
+              <option value="newest">Newest Order First</option>
             </select>
           </label>
-          <label>
-            <span>Order date</span>
-            <select id="wbDatePreset">
-              <option value="all">All dates</option>
-              <option value="today">Today</option>
-              <option value="yesterday">Yesterday</option>
-              <option value="last7">Last 7 days</option>
-              <option value="this_week">This week</option>
-              <option value="this_month">This month</option>
-            </select>
-          </label>
-          <div class="filter-inline-actions">
-            <button id="wbClearBtn" class="btn" type="button">Clear</button>
-          </div>
+          <button id="shipmentClear" class="btn" type="button">Clear</button>
         </div>
+      </article>
 
-        <div class="waybill-layout">
-          <div class="waybill-table-pane">
-            <div class="waybill-table-wrap" id="waybillTableWrap"></div>
+      <article class="card">
+        <div class="card-head">
+          <div><h3>Shipment Queue</h3><p id="shipmentResultCount">Loading…</p></div>
+          <div class="shipment-bulk-actions">
+            <button id="bulkWaybillBtn" class="btn small" type="button">Mark Waybill Created</button>
+            <button id="bulkPickupBtn" class="btn small" type="button">Confirm Pickup</button>
+            <button id="bulkTrackingBtn" class="btn small" type="button">Save Selected Tracking</button>
+            <button id="bulkInvoiceBtn" class="btn small" type="button">Mark Invoice Sent</button>
           </div>
-          <aside class="waybill-side-panel" id="waybillSidePanel">
-            <div class="waybill-panel-empty">Select a J&amp;T order to manage its waybill.</div>
-          </aside>
+        </div>
+        <div class="waybill-layout">
+          <div class="waybill-table-pane"><div class="waybill-table-wrap" id="shipmentTable"></div></div>
+          <aside class="waybill-side-panel" id="shipmentPanel"><div class="waybill-panel-empty">Select a parcel to manage it.</div></aside>
         </div>
       </article>
     </main>
