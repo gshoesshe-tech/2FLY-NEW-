@@ -5,6 +5,10 @@
   let payments = [];
   let allocations = [];
   let items = [];
+  let fulfillmentStates = [];
+  let fulfillmentShipments = [];
+  let fulfillmentEvents = [];
+  let orderActivity = [];
 
   function statusGroup(order) {
     if (['cancelled', 'refunded'].includes(order.status)) return 'cancelled';
@@ -190,6 +194,134 @@
     TF.$('categoryBreakdown').innerHTML = `<table><thead><tr><th>Category</th><th>Pieces</th></tr></thead><tbody>${rows.map(([name, row]) => `<tr><td><strong>${TF.esc(name)}</strong></td><td>${row.pieces.toLocaleString()}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">No category records in this period.</td></tr>'}</tbody></table>`;
   }
 
+  function fulfillmentRangeMatch(value, selection) {
+    return TF.dateInRange(value, selection.start, selection.end);
+  }
+
+  function durationLabel(hours) {
+    if (!Number.isFinite(hours) || hours <= 0) return '—';
+    if (hours < 24) return `${Math.round(hours)}h`;
+    return `${(hours / 24).toFixed(1)}d`;
+  }
+
+  function refreshStaffFilter() {
+    const select=TF.$('dashboardStaff');
+    if(!select) return;
+    const current=select.value||'all';
+    const names=new Set();
+    fulfillmentEvents.forEach(row=>{if(row.actor_name)names.add(row.actor_name);});
+    orderActivity.forEach(row=>{const name=row.full_name||row.email;if(name)names.add(name);});
+    select.innerHTML='<option value="all">All Staff</option>'+[...names].sort().map(name=>`<option value="${TF.esc(name)}">${TF.esc(name)}</option>`).join('');
+    if(current==='all'||names.has(current))select.value=current;
+  }
+
+  function renderFulfillment(selection) {
+    if(!TF.$('opsNewOrders')) return;
+    const stateMap=new Map(fulfillmentStates.map(row=>[row.order_id,row]));
+    const orderRows=selection.selectedOrders.filter(order=>!['cancelled','refunded'].includes(order.status));
+    const orderIds=new Set(orderRows.map(order=>order.id));
+    const shipments=fulfillmentShipments.filter(row=>orderIds.has(row.order_id));
+    const today=TF.today();
+
+    const newOrders=orderRows.length;
+    const notListed=orderRows.filter(order =>
+      ['confirmed','ready_to_pack'].includes(order.status) &&
+      !stateMap.get(order.id)?.listed_at &&
+      !stateMap.get(order.id)?.on_hold
+    ).length;
+    const awaitingPacking=orderRows.filter(order =>
+      ['confirmed','ready_to_pack'].includes(order.status) &&
+      Boolean(stateMap.get(order.id)?.listed_at) &&
+      !stateMap.get(order.id)?.on_hold
+    ).length;
+    const packing=orderRows.filter(order=>order.status==='packing').length;
+    const packedToday=new Set(shipments.filter(row=>TF.isoDate(row.created_at)===today).map(row=>row.order_id)).size;
+    const needsWaybill=shipments.filter(row=>row.status==='needs_waybill').length;
+    const awaitingPickup=shipments.filter(row=>row.status==='awaiting_pickup').length;
+    const awaitingTracking=shipments.filter(row=>row.status==='awaiting_tracking').length;
+    const shippedToday=shipments.filter(row=>TF.isoDate(row.shipped_at)===today).length;
+    const invoiceMissing=new Set(shipments.filter(row =>
+      ['shipped','delivered'].includes(String(row.order_status||'')) && !row.invoice_sent_at
+    ).map(row=>row.order_id)).size;
+    const overdue=orderRows.filter(order =>
+      !['shipped','delivered'].includes(order.status) && TF.daysBetween(order.order_date||order.created_at)>=3
+    ).length;
+
+    const durations=orderRows.filter(order=>order.shipped_at&&order.order_date).map(order=>{
+      const start=new Date(`${TF.isoDate(order.order_date)}T00:00:00`);
+      const end=new Date(order.shipped_at);
+      return (end-start)/3600000;
+    }).filter(hours=>Number.isFinite(hours)&&hours>=0);
+    const avg=durations.length?durations.reduce((s,h)=>s+h,0)/durations.length:0;
+
+    TF.$('opsNewOrders').textContent=newOrders.toLocaleString();
+    TF.$('opsNotListed').textContent=notListed.toLocaleString();
+    TF.$('opsAwaitingPacking').textContent=awaitingPacking.toLocaleString();
+    TF.$('opsPacking').textContent=packing.toLocaleString();
+    TF.$('opsPackedToday').textContent=packedToday.toLocaleString();
+    TF.$('opsNeedsWaybill').textContent=needsWaybill.toLocaleString();
+    TF.$('opsAwaitingPickup').textContent=awaitingPickup.toLocaleString();
+    TF.$('opsAwaitingTracking').textContent=awaitingTracking.toLocaleString();
+    TF.$('opsShippedToday').textContent=shippedToday.toLocaleString();
+    TF.$('opsInvoiceMissing').textContent=invoiceMissing.toLocaleString();
+    TF.$('opsOverdue').textContent=overdue.toLocaleString();
+    TF.$('opsAvgProcessing').textContent=durationLabel(avg);
+
+    const bottlenecks=[
+      ['Not Listed',notListed,'./packing.html'],
+      ['Awaiting Packing',awaitingPacking,'./packing.html'],
+      ['Being Packed',packing,'./packing.html'],
+      ['Needs Waybill',needsWaybill,'./waybill.html'],
+      ['Awaiting Pickup',awaitingPickup,'./waybill.html'],
+      ['Awaiting Tracking',awaitingTracking,'./waybill.html'],
+      ['Invoice Not Sent',invoiceMissing,'./waybill.html'],
+      ['Overdue Orders',overdue,'./orderpage.html']
+    ].sort((a,b)=>b[1]-a[1]);
+    const max=Math.max(...bottlenecks.map(row=>row[1]),1);
+    TF.$('fulfillmentBottlenecks').innerHTML=bottlenecks.map(([name,count,href])=>
+      `<a class="status-break-row" href="${href}"><div><strong>${TF.esc(name)}</strong><span>${count.toLocaleString()}</span></div><div class="progress"><i style="width:${Math.round(count/max*100)}%"></i></div></a>`
+    ).join('');
+
+    renderFulfillmentStaff(selection);
+  }
+
+  function renderFulfillmentStaff(selection) {
+    const staffFilter=TF.$('dashboardStaff')?.value||'all';
+    const byStaff=new Map();
+    const ensure=name=>{
+      const key=name||'System';
+      if(!byStaff.has(key))byStaff.set(key,{listed:0,packing:0,packed:0,waybill:0,pickup:0,tracking:0,invoices:0,total:0});
+      return byStaff.get(key);
+    };
+
+    fulfillmentEvents.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+      const name=row.actor_name||'System';
+      if(staffFilter!=='all'&&name!==staffFilter)return;
+      const s=ensure(name);
+      if(row.action==='listed_in_notebook')s.listed++;
+      if(row.action==='waybill_created')s.waybill++;
+      if(row.action==='pickup_confirmed')s.pickup++;
+      if(row.action==='tracking_saved_and_shipped')s.tracking++;
+      if(row.action==='invoice_sent')s.invoices++;
+      s.total++;
+    });
+
+    orderActivity.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+      const name=row.full_name||row.email||'System';
+      if(staffFilter!=='all'&&name!==staffFilter)return;
+      const s=ensure(name);
+      if(row.new_status==='packing')s.packing++;
+      if(row.new_status==='ready_to_ship')s.packed++;
+      if(row.new_status==='packing'||row.new_status==='ready_to_ship')s.total++;
+    });
+
+    const rows=[...byStaff.entries()].sort((a,b)=>b[1].total-a[1].total);
+    TF.$('fulfillmentStaffTable').innerHTML=`<table><thead><tr><th>Staff</th><th>Listed</th><th>Started Packing</th><th>Packed</th><th>Waybills</th><th>Pickups</th><th>Tracking</th><th>Invoices</th><th>Total Actions</th></tr></thead><tbody>${
+      rows.map(([name,row])=>`<tr><td><strong>${TF.esc(name)}</strong></td><td>${row.listed}</td><td>${row.packing}</td><td>${row.packed}</td><td>${row.waybill}</td><td>${row.pickup}</td><td>${row.tracking}</td><td>${row.invoices}</td><td><strong>${row.total}</strong></td></tr>`).join('')||
+      '<tr><td colspan="9" class="empty">No fulfillment activity in this period.</td></tr>'
+    }</tbody></table>`;
+  }
+
   function renderDataCoverage() {
     const el = TF.$('dashboardDataCoverage');
     if (!el) return;
@@ -220,6 +352,7 @@
     renderStatus(selection);
     renderAccounts(selection);
     renderCategories(selection);
+    renderFulfillment(selection);
     renderDataCoverage();
   }
 
@@ -239,7 +372,7 @@
   }
 
   async function load() {
-    const [orderRows, paymentRows, allocationRows, itemRows] = await Promise.all([
+    const [orderRows, paymentRows, allocationRows, itemRows, stateRows, shipmentRows, eventRows, activityRows] = await Promise.all([
       fetchAll('v_daily_ops_orders_v16', '*', [
         { column: 'order_date', ascending: false },
         { column: 'created_at', ascending: false }
@@ -255,12 +388,21 @@
       fetchAll('order_items', 'order_id,category_id,quantity,line_total,line_number', [
         { column: 'order_id', ascending: true },
         { column: 'line_number', ascending: true }
-      ])
+      ]),
+      fetchAll('fulfillment_order_state_v2', '*', [{column:'updated_at',ascending:false}]),
+      fetchAll('v_fulfillment_shipments_v2', '*', [{column:'created_at',ascending:false}]),
+      fetchAll('fulfillment_events_v2', '*', [{column:'created_at',ascending:false}]),
+      fetchAll('v_order_activity_v14', 'order_id,new_status,created_at,full_name,email', [{column:'created_at',ascending:false}])
     ]);
     orders = orderRows;
     payments = paymentRows;
     allocations = allocationRows;
     items = itemRows;
+    fulfillmentStates = stateRows;
+    fulfillmentShipments = shipmentRows;
+    fulfillmentEvents = eventRows;
+    orderActivity = activityRows;
+    refreshStaffFilter();
     render();
   }
 
@@ -272,6 +414,7 @@
     TF.$('dashboardPreset').addEventListener('change', () => { updateFilterUi(); if (TF.$('dashboardPreset').value !== 'custom') render(); });
     TF.$('dashboardDateBasis').addEventListener('change', render);
     TF.$('dashboardStatus').addEventListener('change', render);
+    TF.$('dashboardStaff').addEventListener('change', render);
     TF.$('dashboardStart').addEventListener('change', render);
     TF.$('dashboardEnd').addEventListener('change', render);
     TF.$('applyDashboardFilter').addEventListener('click', render);
