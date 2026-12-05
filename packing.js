@@ -269,12 +269,14 @@
     );
     const nextListing = new Map();
     for(let i=0;i<orders.length;i+=100){
-      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name').in('order_id',orders.slice(i,i+100).map(o=>o.id));
+      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason').in('order_id',orders.slice(i,i+100).map(o=>o.id));
       if(result.error) throw result.error;
       for(const row of result.data||[]) nextListing.set(row.order_id,row);
     }
     listing=nextListing;
+    orders = orders.filter((order) => !listing.get(order.id)?.on_hold);
     await loadPackingOwners();
+    refreshAssignedOptions();
     render();
   }
 
