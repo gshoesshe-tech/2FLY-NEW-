@@ -508,15 +508,50 @@ create trigger fulfillment_order_guard_v2
 after insert or update of status,fulfillment_method on public.orders
 for each row execute function public.fulfillment_order_guard_v2();
 
--- Existing packed J&T orders receive one internal shipment record only.
--- No waybill, pickup, tracking, or invoice timestamps are invented.
-insert into public.fulfillment_shipments_v2(order_id,parcel_number,shipment_id)
-select o.id,1,public.fulfillment_next_id_v2()
+-- Existing ready-to-ship and historical shipped/delivered J&T orders receive one
+-- internal shipment row so universal search includes existing history.
+-- We do NOT invent waybill, pickup, shipped, or delivered timestamps.
+insert into public.fulfillment_shipments_v2(order_id,parcel_number,shipment_id,status,tracking_number)
+select
+  o.id,
+  1,
+  public.fulfillment_next_id_v2(),
+  case
+    when o.status::text='delivered' then 'delivered'
+    when o.status::text='shipped' then 'shipped'
+    else 'needs_waybill'
+  end,
+  nullif(trim(coalesce(o.tracking_number::text,'')),'')
 from public.orders o
-where o.status::text='ready_to_ship'
+where o.status::text in ('ready_to_ship','shipped','delivered')
   and regexp_replace(lower(coalesce(o.fulfillment_method::text,'')),'[^a-z0-9]','','g') in ('jnt','jt')
   and not exists(select 1 from public.fulfillment_shipments_v2 s where s.order_id=o.id)
 on conflict(order_id,parcel_number) do nothing;
+
+create or replace function public.enforce_max_five_order_payments_v2()
+returns trigger
+language plpgsql security definer
+set search_path=public,pg_temp
+as $
+declare active_count integer;
+begin
+  select count(*) into active_count
+  from public.payments
+  where order_id=new.order_id
+    and coalesce(status::text,'')<>'rejected';
+
+  if active_count >= 5 then
+    raise exception 'Maximum 5 active payment records per order';
+  end if;
+  return new;
+end;
+$;
+
+revoke all on function public.enforce_max_five_order_payments_v2() from public,anon,authenticated;
+drop trigger if exists enforce_max_five_order_payments_v2 on public.payments;
+create trigger enforce_max_five_order_payments_v2
+before insert on public.payments
+for each row execute function public.enforce_max_five_order_payments_v2();
 
 create or replace view public.v_fulfillment_shipments_v2
 with (security_invoker=true)
