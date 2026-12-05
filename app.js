@@ -15,6 +15,7 @@
   let paymentDatesByOrder = new Map();
   let orderItemsByOrder = new Map();
   let fulfillmentStateByOrder = new Map();
+  let fulfillmentShipmentsByOrder = new Map();
   let orderWorkflowTab = 'all';
   const selectedOrderIds = new Set();
   const SAVED_FILTERS_KEY = '2fly.dailyOps.orderFilters.v1';
@@ -658,6 +659,14 @@
     return Boolean(fulfillmentState(order)?.on_hold);
   }
 
+  function isPartiallyShippedOrder(order) {
+    const rows=fulfillmentShipmentsByOrder.get(order.id)||[];
+    if(rows.length<2) return false;
+    const shipped=rows.filter(row=>['shipped','delivered'].includes(row.status)).length;
+    return shipped>0 && shipped<rows.length;
+  }
+
+
   function workflowMatches(order) {
     if (orderWorkflowTab === 'delayed') return isDelayedOrder(order);
     if (orderWorkflowTab === 'late') return isLateInputOrder(order);
@@ -668,6 +677,7 @@
   function workflowBadges(order) {
     const badges=[];
     if (isHeldOrder(order)) badges.push('<span class="order-ops-badge hold">NEEDS ATTENTION</span>');
+    if (isPartiallyShippedOrder(order)) badges.push('<span class="order-ops-badge late">PARTIALLY SHIPPED</span>');
     if (isDelayedOrder(order)) badges.push('<span class="order-ops-badge delay">DELAYED</span>');
     if (isLateInputOrder(order)) badges.push('<span class="order-ops-badge late">LATE INPUT</span>');
     return badges.join('');
@@ -952,7 +962,7 @@
     const openId = params.get('open');
     const needsData = isListPage() || Boolean(editId) || Boolean(openId) || has('orderDialog');
     if (!needsData) return;
-    const [orderRows, paymentRows, itemRows, fulfillmentRows] = await Promise.all([
+    const [orderRows, paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
       fetchAllRows('v_daily_ops_orders_v16', '*', {
         order: [
           { column: 'order_date', ascending: false },
@@ -971,10 +981,19 @@
       }),
       fetchAllRows('fulfillment_order_state_v2', '*', {
         order: [{ column: 'updated_at', ascending: false }]
+      }),
+      fetchAllRows('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
+        order: [{ column: 'parcel_number', ascending: true }]
       })
     ]);
     orders = orderRows;
     fulfillmentStateByOrder = new Map(fulfillmentRows.map((row) => [row.order_id,row]));
+    fulfillmentShipmentsByOrder = new Map();
+    shipmentRows.forEach((row)=>{
+      const current=fulfillmentShipmentsByOrder.get(row.order_id)||[];
+      current.push(row);
+      fulfillmentShipmentsByOrder.set(row.order_id,current);
+    });
     if (has('ordersDataCoverage')) {
       const dates = orders.map((order) => TF.isoDate(order.order_date)).filter(Boolean).sort();
       TF.$('ordersDataCoverage').textContent = dates.length
