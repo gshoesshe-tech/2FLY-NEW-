@@ -34,6 +34,10 @@ create table if not exists public.fulfillment_shipments_v2 (
     check (status in ('needs_waybill','awaiting_pickup','awaiting_tracking','shipped','delivered')),
   jt_order_number text,
   tracking_number text,
+  waybill_storage_path text,
+  waybill_uploaded_at timestamptz,
+  waybill_uploaded_by uuid,
+  waybill_uploaded_name text,
   waybill_at timestamptz,
   waybill_by uuid,
   waybill_name text,
@@ -360,6 +364,35 @@ $$;
 
 revoke all on function public.fulfillment_action_v2(uuid,text,uuid,text,text,text) from public,anon;
 grant execute on function public.fulfillment_action_v2(uuid,text,uuid,text,text,text) to authenticated;
+
+create or replace function public.fulfillment_attach_waybill_v2(
+  p_shipment_row_id uuid,
+  p_storage_path text
+) returns void
+language plpgsql security definer
+set search_path=public,pg_temp
+as $
+declare s public.fulfillment_shipments_v2%rowtype; actor text;
+begin
+  if auth.uid() is null or not public.fulfillment_can_v2('update_tracking') then raise exception 'Permission denied'; end if;
+  if nullif(trim(coalesce(p_storage_path,'')),'') is null then raise exception 'Storage path is required'; end if;
+  actor:=coalesce(public.fulfillment_actor_name_v2(),'Staff');
+  select * into s from public.fulfillment_shipments_v2 where id=p_shipment_row_id for update;
+  if not found then raise exception 'Shipment not found'; end if;
+  update public.fulfillment_shipments_v2 set
+    waybill_storage_path=trim(p_storage_path),
+    waybill_uploaded_at=now(),
+    waybill_uploaded_by=auth.uid(),
+    waybill_uploaded_name=actor,
+    updated_at=now()
+  where id=s.id;
+  perform public.fulfillment_log_v2(s.order_id,s.id,'waybill_file_uploaded',s.status,s.status,
+    jsonb_build_object('storage_path',trim(p_storage_path)));
+end;
+$;
+
+revoke all on function public.fulfillment_attach_waybill_v2(uuid,text) from public,anon;
+grant execute on function public.fulfillment_attach_waybill_v2(uuid,text) to authenticated;
 
 create or replace function public.fulfillment_bulk_action_v2(p_shipment_ids uuid[],p_action text)
 returns integer
