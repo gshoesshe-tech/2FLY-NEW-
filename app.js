@@ -9,6 +9,7 @@
   let orders = [];
   let activeOrder = null;
   let activeItems = [];
+  let activePaymentRecords = [];
   let editingOrderId = null;
   let lastExpected = 0;
   let paymentDatesByOrder = new Map();
@@ -1008,6 +1009,98 @@ Thank you for ordering!`
     TF.$('paymentSubmissionsList').innerHTML = cards.join('') || '<div class="empty">No payment details submitted yet.</div>';
   }
 
+  function activePaymentCount(payments) {
+    return (payments || []).filter((payment) => payment.status !== 'rejected').length;
+  }
+
+  function paymentSlotValues(slot) {
+    const panel = TF.$('paymentSlotPanels')?.querySelector(`[data-payment-slot-panel="${slot}"]`);
+    if (!panel) return null;
+    return {
+      slot,
+      date: panel.querySelector('[data-slot-date]')?.value || TF.today(),
+      amount: TF.num(panel.querySelector('[data-slot-amount]')?.value),
+      account: panel.querySelector('[data-slot-account]')?.value || '',
+      method: panel.querySelector('[data-slot-method]')?.value || 'gcash',
+      reference: panel.querySelector('[data-slot-reference]')?.value.trim() || '',
+      proofInput: panel.querySelector('[data-slot-proof]'),
+      notes: panel.querySelector('[data-slot-notes]')?.value.trim() || ''
+    };
+  }
+
+  function filledPaymentSlots() {
+    const panels = Array.from(TF.$('paymentSlotPanels')?.querySelectorAll('[data-payment-slot-panel]') || []);
+    return panels.map((panel) => paymentSlotValues(Number(panel.dataset.paymentSlotPanel)))
+      .filter((slot) => slot && (
+        slot.amount > 0 || slot.account || slot.reference || slot.proofInput?.files?.length || slot.notes
+      ));
+  }
+
+  function refreshPaymentBatchSummary() {
+    if (!activeOrder || !has('paymentBatchSummary')) return;
+    const verified = TF.num(activeOrder.verified_total_paid);
+    const submittedExisting = activePaymentRecords
+      .filter((payment) => payment.status === 'submitted')
+      .reduce((sum, payment) => sum + TF.num(payment.amount), 0);
+    const draft = filledPaymentSlots().reduce((sum, slot) => sum + TF.num(slot.amount), 0);
+    const remaining = Math.max(TF.num(activeOrder.remaining_balance), 0);
+    TF.$('paymentBatchSummary').innerHTML =
+      `<div><span>Order total</span><strong>${TF.money(activeOrder.total_due)}</strong></div>` +
+      `<div><span>Verified</span><strong>${TF.money(verified)}</strong></div>` +
+      `<div><span>Already for verification</span><strong>${TF.money(submittedExisting)}</strong></div>` +
+      `<div><span>New payment tabs</span><strong>${TF.money(draft)}</strong></div>` +
+      `<div><span>Verified balance</span><strong>${TF.money(remaining)}</strong></div>`;
+  }
+
+  function activatePaymentSlot(slot) {
+    TF.$('button[data-payment-slot-tab]').forEach((button) => button.classList.toggle('active', Number(button.dataset.paymentSlotTab) === slot));
+    TF.$('#paymentSlotPanels [data-payment-slot-panel]').forEach((panel) => panel.classList.toggle('hidden', Number(panel.dataset.paymentSlotPanel) !== slot));
+  }
+
+  function renderPaymentBatch(payments, balance) {
+    activePaymentRecords = payments || [];
+    const used = activePaymentCount(activePaymentRecords);
+    const available = Math.max(0, 5 - used);
+    const section = TF.$('addPaymentSection');
+    const canAdd = (TF.can('create_orders') || TF.can('edit_orders') || TF.can('confirm_payments'))
+      && balance > 0
+      && activeOrder
+      && !['cancelled','refunded','delivered'].includes(activeOrder.status)
+      && available > 0;
+
+    section.classList.toggle('hidden', !canAdd);
+    if (!canAdd) {
+      if (available <= 0 && balance > 0) {
+        TF.$('paymentBatchSummary').innerHTML = '<div class="notice warn">This order already has 5 active payment records. Resolve/reject an incorrect payment before adding another.</div>';
+      }
+      return;
+    }
+
+    TF.$('paymentSlotTabs').innerHTML = Array.from({length:available}, (_, index) =>
+      `<button type="button" class="payment-slot-tab ${index === 0 ? 'active' : ''}" data-payment-slot-tab="${index + 1}">Payment ${used + index + 1}</button>`
+    ).join('');
+
+    TF.$('paymentSlotPanels').innerHTML = Array.from({length:available}, (_, index) => {
+      const slot=index+1;
+      return `<section class="payment-slot-panel ${index === 0 ? '' : 'hidden'}" data-payment-slot-panel="${slot}">
+        <div class="form-grid cols-3">
+          <label>Actual payment date<input data-slot-date type="date" value="${TF.today()}"></label>
+          <label>Amount sent<input data-slot-amount type="number" min="0" step="0.01" placeholder="0.00"></label>
+          <label>Claimed receiving account<select data-slot-account>${TF.accountOptions(true)}</select></label>
+          <label>Payment method<select data-slot-method><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+          <label>Reference number<input data-slot-reference placeholder="Required for GCash"></label>
+          <label>Payment proof<input data-slot-proof type="file" accept="image/*,application/pdf"><small class="field-help">One proof for this transfer.</small></label>
+          <label class="span-3">Note<textarea data-slot-notes placeholder="Optional note for the account handler"></textarea></label>
+        </div>
+      </section>`;
+    }).join('');
+
+    TF.$('button[data-payment-slot-tab]').forEach((button) => button.addEventListener('click', () => activatePaymentSlot(Number(button.dataset.paymentSlotTab))));
+    TF.$('paymentSlotPanels').addEventListener('input', refreshPaymentBatchSummary);
+    TF.$('paymentSlotPanels').addEventListener('change', refreshPaymentBatchSummary);
+    refreshPaymentBatchSummary();
+  }
+
   async function openOrder(id, focusPayment = false, focusTracking = false) {
     const order = orders.find((row) => row.id === id);
     if (!order) return;
@@ -1035,13 +1128,8 @@ Thank you for ordering!`
     TF.$('detailItems').innerHTML = activeItems.map((item) => `<div class="simple-line"><strong>${TF.esc(item.category)}</strong><span>${TF.num(item.quantity)} ${unitLabel(item.category_code, TF.num(item.quantity))} • ${TF.money(item.line_total)}</span></div>`).join('') || '<div class="empty">No items.</div>';
     const balance = Math.max(TF.num(order.remaining_balance), 0);
     TF.$('detailBalance').textContent = `Verified balance ${TF.money(balance)}`;
-    TF.$('addPaymentSection').classList.toggle('hidden', !(TF.can('create_orders') || TF.can('edit_orders') || TF.can('confirm_payments')) || balance <= 0 || ['cancelled', 'refunded', 'delivered'].includes(order.status));
-    TF.$('addPaymentAmount').value = balance > 0 ? balance.toFixed(2) : '';
-    TF.$('addPaymentDate').value = TF.today();
-    TF.$('addPaymentReference').value = '';
-    TF.$('addPaymentProof').value = '';
-    TF.$('addPaymentNotes').value = '';
     await renderPaymentSubmissions(paymentsResult.data || []);
+    renderPaymentBatch(paymentsResult.data || [], balance);
     TF.$('operationStatus').value = simpleStatus(order);
     TF.$('operationMethod').value = order.fulfillment_method || 'unselected';
     TF.$('operationTracking').value = isJnt(order) ? (order.tracking_number || '') : '';
@@ -1060,45 +1148,63 @@ Thank you for ordering!`
     if (focusPayment) {
       const pendingCard = TF.$('paymentSubmissionsList').querySelector('.payment-submission-card.submitted');
       if (pendingCard) pendingCard.scrollIntoView({ block: 'center' });
-      else if (!TF.$('addPaymentSection').classList.contains('hidden')) TF.$('addPaymentAmount').focus();
+      else if (!TF.$('addPaymentSection').classList.contains('hidden')) TF.$('paymentSlotPanels')?.querySelector('[data-slot-amount]')?.focus();
     }
     if (focusTracking) { if (isJnt(order)) TF.$('operationTracking').focus(); else TF.$('operationStatus').focus(); }
   }
 
-  async function submitAdditionalPayment(event) {
+  async function submitPaymentBatch(event) {
     event.preventDefault();
     if (!activeOrder) return;
-    const button = event.submitter;
-    TF.setLoading(button, true, 'Submitting…');
+    const button = TF.$('submitPaymentBatchBtn');
+    const slots = filledPaymentSlots();
+    if (!slots.length) { TF.toast('Fill at least one payment tab first', true); return; }
+
+    const used = activePaymentCount(activePaymentRecords);
+    if (used + slots.length > 5) { TF.toast('Maximum 5 active payment records per order', true); return; }
+
+    const remaining = Math.max(TF.num(activeOrder.remaining_balance), 0);
+    const totalDraft = slots.reduce((sum, slot) => sum + TF.num(slot.amount), 0);
+    if (totalDraft > remaining + 0.02) {
+      TF.toast(`New payments total ${TF.money(totalDraft)} but verified balance is only ${TF.money(remaining)}`, true);
+      return;
+    }
+
+    for (const slot of slots) {
+      validatePaymentSubmission(slot.method, slot.account, slot.reference, slot.proofInput?.files?.[0], slot.amount);
+    }
+
+    if (!confirm(`Submit ${slots.length} payment record${slots.length === 1 ? '' : 's'} for verification?`)) return;
+
+    TF.setLoading(button,true,'Submitting…');
+    let submitted=0;
     try {
-      validatePaymentSubmission(
-        TF.$('addPaymentMethod').value,
-        TF.$('addPaymentAccount').value,
-        TF.$('addPaymentReference').value,
-        TF.$('addPaymentProof').files?.[0],
-        TF.$('addPaymentAmount').value
-      );
-      const proof = await uploadProof(TF.$('addPaymentProof'));
-      const orderId = activeOrder.id;
-      const result = await TF.state.supa.rpc('submit_order_payment_v16', {
-        p_order_id: orderId,
-        p_payment_date: TF.$('addPaymentDate').value,
-        p_amount: TF.num(TF.$('addPaymentAmount').value),
-        p_payment_method: TF.$('addPaymentMethod').value,
-        p_cash_account_id: TF.$('addPaymentAccount').value,
-        p_reference_number: TF.$('addPaymentReference').value.trim(),
-        p_proof_storage_path: proof,
-        p_notes: TF.$('addPaymentNotes').value.trim() || null
-      });
-      if (result.error) throw result.error;
-      TF.toast('Payment sent for verification');
+      for (const slot of slots) {
+        button.textContent = `Submitting ${submitted + 1}/${slots.length}…`;
+        const proof = await uploadProof(slot.proofInput);
+        const result = await TF.state.supa.rpc('submit_order_payment_v16', {
+          p_order_id: activeOrder.id,
+          p_payment_date: slot.date || TF.today(),
+          p_amount: TF.num(slot.amount),
+          p_payment_method: slot.method,
+          p_cash_account_id: slot.account,
+          p_reference_number: slot.reference,
+          p_proof_storage_path: proof,
+          p_notes: slot.notes || null
+        });
+        if (result.error) throw result.error;
+        submitted += 1;
+      }
+      TF.toast(`${submitted} payment${submitted === 1 ? '' : 's'} sent for verification`);
+      const orderId=activeOrder.id;
       TF.$('orderDialog').close();
       await loadOrders();
-      await openOrder(orderId, true, false);
+      await openOrder(orderId,true,false);
     } catch (error) {
-      TF.fail(error, 'Payment not submitted');
+      if (submitted) TF.toast(`${submitted} payment(s) were saved before the next submission failed`, true);
+      throw error;
     } finally {
-      TF.setLoading(button, false);
+      TF.setLoading(button,false);
     }
   }
 
@@ -1424,7 +1530,7 @@ Thank you for ordering!`
     if (has('orderDialog')) {
       TF.$('closeOrderDialog').addEventListener('click', () => TF.$('orderDialog').close());
       TF.$('closeOrderDialogBottom').addEventListener('click', () => TF.$('orderDialog').close());
-      TF.$('addPaymentForm').addEventListener('submit', submitAdditionalPayment);
+      TF.$('paymentBatchForm').addEventListener('submit', submitPaymentBatch);
       TF.$('paymentSubmissionsList').addEventListener('click', (event) => {
         const button = event.target.closest('[data-review-payment]');
         if (button) reviewPayment(button);
