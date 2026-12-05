@@ -14,6 +14,8 @@
   let lastExpected = 0;
   let paymentDatesByOrder = new Map();
   let orderItemsByOrder = new Map();
+  let fulfillmentStateByOrder = new Map();
+  let orderWorkflowTab = 'all';
   const selectedOrderIds = new Set();
   const SAVED_FILTERS_KEY = '2fly.dailyOps.orderFilters.v1';
 
@@ -637,6 +639,56 @@
     return simpleStatus(order);
   }
 
+  function fulfillmentState(order) {
+    return fulfillmentStateByOrder.get(order.id) || null;
+  }
+
+  function isLateInputOrder(order) {
+    const orderDate = TF.isoDate(order.order_date);
+    const enteredDate = TF.isoDate(order.created_at);
+    return Boolean(orderDate && enteredDate && enteredDate > orderDate);
+  }
+
+  function isDelayedOrder(order) {
+    if (['shipped','delivered','cancelled','refunded'].includes(order.status)) return false;
+    return TF.daysBetween(order.order_date || order.created_at) >= 3;
+  }
+
+  function isHeldOrder(order) {
+    return Boolean(fulfillmentState(order)?.on_hold);
+  }
+
+  function workflowMatches(order) {
+    if (orderWorkflowTab === 'delayed') return isDelayedOrder(order);
+    if (orderWorkflowTab === 'late') return isLateInputOrder(order);
+    if (orderWorkflowTab === 'hold') return isHeldOrder(order);
+    return true;
+  }
+
+  function workflowBadges(order) {
+    const badges=[];
+    if (isHeldOrder(order)) badges.push('<span class="order-ops-badge hold">NEEDS ATTENTION</span>');
+    if (isDelayedOrder(order)) badges.push('<span class="order-ops-badge delay">DELAYED</span>');
+    if (isLateInputOrder(order)) badges.push('<span class="order-ops-badge late">LATE INPUT</span>');
+    return badges.join('');
+  }
+
+  function refreshWorkflowTabs() {
+    if (!has('ordersTabAll')) return;
+    const counts={
+      all:orders.length,
+      delayed:orders.filter(isDelayedOrder).length,
+      late:orders.filter(isLateInputOrder).length,
+      hold:orders.filter(isHeldOrder).length
+    };
+    TF.$('ordersTabAll').textContent=counts.all.toLocaleString();
+    TF.$('ordersTabDelayed').textContent=counts.delayed.toLocaleString();
+    TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
+    TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
+    TF.$('.order-workflow-tab').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
+  }
+
+
   function filterRange() {
     const preset = TF.$('orderDatePreset').value;
     if (preset === 'custom') return { start: TF.$('orderStartDate').value, end: TF.$('orderEndDate').value };
@@ -734,6 +786,7 @@
     const { start, end } = filterRange();
     const rows = orders.filter((order) => {
       const searchMatch = !query || [order.order_number, order.customer_name, order.phone, order.facebook_profile, order.tracking_number, order.latest_payment_account_name, order.status, fulfillmentText(order)].some((value) => String(value || '').toLowerCase().includes(query));
+      if (!workflowMatches(order)) return false;
       if (!searchMatch || !dateMatch(order, start, end)) return false;
       if (fulfillment !== 'all' && order.fulfillment_method !== fulfillment) return false;
       if (statusFilter !== 'all' && simpleStatus(order) !== statusFilter) return false;
@@ -783,6 +836,10 @@
     if (order.facebook_profile) actions.push(`<a href="${TF.esc(facebookUrl(order.facebook_profile))}" target="_blank" rel="noopener noreferrer">Open Facebook</a>`);
     if (TF.num(order.pending_payment_count) > 0 && TF.can('confirm_payments')) actions.push(`<button type="button" data-action="pay" data-id="${order.id}">Review Payment</button>`);
     if (!TF.num(order.pending_payment_count) && (TF.can('create_orders') || TF.can('edit_orders')) && ['unpaid', 'partial'].includes(order.payment_status) && !['cancelled', 'refunded'].includes(order.status)) actions.push(`<button type="button" data-action="pay" data-id="${order.id}">Submit Payment</button>`);
+    if (TF.can('edit_orders')) {
+      if (isHeldOrder(order)) actions.push(`<button type="button" data-action="releaseHold" data-id="${order.id}">Release Hold</button>`);
+      else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="hold" data-id="${order.id}">Put On Hold</button>`);
+    }
     if (TF.can('edit_orders') && ['confirmed', 'ready_to_pack'].includes(order.status) && hasFulfillment(order) && ['paid', 'overpaid'].includes(order.payment_status) && TF.num(order.shortage_quantity) <= 0) actions.push(`<a href="./packing.html">Open Packing Queue</a>`);
     if (TF.can('update_tracking') && simpleStatus(order) === 'processing') {
       if (isJnt(order) && !order.tracking_number) actions.push(`<button type="button" data-action="openTracking" data-id="${order.id}">Add J&T Tracking</button>`);
@@ -794,6 +851,7 @@
 
   function primaryOrderAction(order) {
     if (['cancelled', 'refunded'].includes(order.status)) return `<span class="action-state cancelled">Cancelled</span>`;
+    if (isHeldOrder(order)) return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">Needs Attention</button>`;
     if (simpleStatus(order) === 'delivered') return `<span class="action-state completed">Completed</span>`;
     if (TF.num(order.pending_payment_count) > 0) return `<button class="btn primary small" data-action="pay" data-id="${order.id}">Review Payment</button>`;
     if ((TF.can('create_orders') || TF.can('edit_orders')) && ['unpaid', 'partial'].includes(order.payment_status)) return `<button class="btn primary small" data-action="pay" data-id="${order.id}">Submit Payment</button>`;
@@ -831,6 +889,7 @@
 
   function renderOrders() {
     if (!isListPage()) return;
+    refreshWorkflowTabs();
     const rows = filterRows();
     [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id)) selectedOrderIds.delete(id); });
     TF.$('orderResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'}`;
@@ -849,7 +908,7 @@
           const paid = ['paid', 'overpaid'].includes(order.payment_status);
           return `<tr data-open-row="${order.id}" class="clean-order-row ${alert ? 'attention-row' : ''} ${['cancelled', 'refunded'].includes(order.status) ? 'cancelled-order-row' : ''}">
             <td data-label="Select"><input type="checkbox" data-select-order="${order.id}" ${selectedOrderIds.has(order.id) ? 'checked' : ''}></td>
-            <td data-label="Order"><strong class="order-number-text">${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small>${['cancelled', 'refunded'].includes(order.status) ? '<span class="cancelled-mini">Cancelled</span>' : ''}</td>
+            <td data-label="Order"><strong class="order-number-text">${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small>${workflowBadges(order)}${['cancelled', 'refunded'].includes(order.status) ? '<span class="cancelled-mini">Cancelled</span>' : ''}</td>
             <td data-label="Customer"><strong class="customer-name-text">${TF.esc(order.customer_name)}</strong><div class="customer-subline"><span>${TF.esc(order.phone || 'No phone')}</span>${order.facebook_profile ? `<a class="facebook-mini-link" href="${TF.esc(facebookUrl(order.facebook_profile))}" target="_blank" rel="noopener noreferrer" title="Open Facebook profile">f</a>` : ''}</div></td>
             <td data-label="Fulfillment">${fulfillmentBadge(order)}</td>
             <td data-label="Status">${simpleStatusPill(order)}</td>
@@ -893,7 +952,7 @@
     const openId = params.get('open');
     const needsData = isListPage() || Boolean(editId) || Boolean(openId) || has('orderDialog');
     if (!needsData) return;
-    const [orderRows, paymentRows, itemRows] = await Promise.all([
+    const [orderRows, paymentRows, itemRows, fulfillmentRows] = await Promise.all([
       fetchAllRows('v_daily_ops_orders_v16', '*', {
         order: [
           { column: 'order_date', ascending: false },
@@ -909,9 +968,13 @@
           { column: 'order_id', ascending: true },
           { column: 'line_number', ascending: true }
         ]
+      }),
+      fetchAllRows('fulfillment_order_state_v2', '*', {
+        order: [{ column: 'updated_at', ascending: false }]
       })
     ]);
     orders = orderRows;
+    fulfillmentStateByOrder = new Map(fulfillmentRows.map((row) => [row.order_id,row]));
     if (has('ordersDataCoverage')) {
       const dates = orders.map((order) => TF.isoDate(order.order_date)).filter(Boolean).sort();
       TF.$('ordersDataCoverage').textContent = dates.length
@@ -1331,6 +1394,27 @@ Thank you for ordering!`
     await quickStatus(order, 'delivered');
   }
 
+  async function setOrderHold(order, hold) {
+    if (!TF.can('edit_orders')) throw new Error('You do not have permission to change fulfillment holds.');
+    let reason=null;
+    if (hold) {
+      reason=prompt('Why does this order need attention?');
+      if (!reason?.trim()) return;
+    } else if (!confirm(`Release ${order.order_number} from Needs Attention?`)) return;
+
+    const result=await TF.state.supa.rpc('fulfillment_action_v2',{
+      p_order_id:order.id,
+      p_action:hold?'hold':'release_hold',
+      p_shipment_row_id:null,
+      p_jt_order_number:null,
+      p_tracking_number:null,
+      p_hold_reason:hold?reason.trim():null
+    });
+    if(result.error) throw result.error;
+    TF.toast(hold?'Order moved to Needs Attention':'Order released from hold');
+    await loadOrders();
+  }
+
   async function tableAction(event) {
     if (event.target.id === 'selectAllOrders') {
       const rows = filterRows();
@@ -1369,6 +1453,8 @@ Thank you for ordering!`
           }
         }
         if (button.dataset.action === 'complete') await completeOrder(order);
+        if (button.dataset.action === 'hold') await setOrderHold(order,true);
+        if (button.dataset.action === 'releaseHold') await setOrderHold(order,false);
       } catch (error) {
         TF.fail(error, 'Order action failed');
       }
@@ -1526,6 +1612,12 @@ Thank you for ordering!`
       TF.$('applyBulkOrderAction').addEventListener('click', () => applyBulkAction().catch((error) => TF.fail(error, 'Bulk update failed')));
       TF.$('clearBulkSelection').addEventListener('click', () => { selectedOrderIds.clear(); renderOrders(); });
       TF.$('ordersTable').addEventListener('click', tableAction);
+      TF.$('.order-workflow-tab').forEach((button) => button.addEventListener('click', () => {
+        orderWorkflowTab = button.dataset.orderWorkflow || 'all';
+        if (orderWorkflowTab === 'delayed' || orderWorkflowTab === 'late') TF.$('orderSort').value = 'oldest_order';
+        selectedOrderIds.clear();
+        renderOrders();
+      }));
     }
     if (has('orderDialog')) {
       TF.$('closeOrderDialog').addEventListener('click', () => TF.$('orderDialog').close());
