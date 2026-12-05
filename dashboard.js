@@ -241,7 +241,7 @@
     const awaitingTracking=shipments.filter(row=>row.status==='awaiting_tracking').length;
     const shippedToday=shipments.filter(row=>TF.isoDate(row.shipped_at)===today).length;
     const invoiceMissing=new Set(shipments.filter(row =>
-      ['shipped','delivered'].includes(String(row.order_status||'')) && !row.invoice_sent_at
+      !row.historical_import && ['shipped','delivered'].includes(String(row.order_status||'')) && !row.invoice_sent_at
     ).map(row=>row.order_id)).size;
     const overdue=orderRows.filter(order =>
       !['shipped','delivered'].includes(order.status) && TF.daysBetween(order.order_date||order.created_at)>=3
