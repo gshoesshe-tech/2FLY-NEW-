@@ -862,34 +862,100 @@
     return actions.join('') || '<span class="order-menu-empty">No quick actions</span>';
   }
 
-  function primaryOrderAction(order) {
-    if (['cancelled', 'refunded'].includes(order.status)) return `<span class="action-state cancelled">Cancelled</span>`;
-    if (isHeldOrder(order)) return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">Needs Attention</button>`;
-    if (simpleStatus(order) === 'delivered') return `<span class="action-state completed">Completed</span>`;
-    if (TF.num(order.pending_payment_count) > 0) return `<button class="btn primary small" data-action="pay" data-id="${order.id}">Review Payment</button>`;
-    if ((TF.can('create_orders') || TF.can('edit_orders')) && ['unpaid', 'partial'].includes(order.payment_status)) return `<button class="btn primary small" data-action="pay" data-id="${order.id}">Submit Payment</button>`;
-    if (!TF.can('update_tracking')) return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View</button>`;
-    if (simpleStatus(order) === 'pending') {
-      if (!hasFulfillment(order)) return `<button class="btn primary small" data-action="view" data-id="${order.id}">Set Fulfillment</button>`;
-      if (TF.num(order.shortage_quantity) > 0) return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View Order</button>`;
-      if (TF.can('edit_orders')) return `<a class="btn primary small" href="./packing.html">Packing Queue</a>`;
-      return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View</button>`;
+  function isListedForPacking(order) {
+    return Boolean(fulfillmentState(order)?.listed_at);
+  }
+
+  function shipmentForOrder(order) {
+    return (fulfillmentShipmentsByOrder.get(order.id) || []).sort((a,b)=>a.parcel_number-b.parcel_number)[0] || null;
+  }
+
+  function workflowStatusPill(order) {
+    if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
+    if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
+    if (order.status === 'ready_to_ship') return '<span class="workflow-status packed">Packed</span>';
+    if (['confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order)) return '<span class="workflow-status ready">Ready to Pack</span>';
+    if (['confirmed','ready_to_pack'].includes(order.status)) return '<span class="workflow-status confirmed">Confirmed</span>';
+    return simpleStatusPill(order);
+  }
+
+  function secondaryWorkflowActions(order) {
+    if (!TF.can('edit_orders') || ['cancelled','refunded','delivered'].includes(order.status)) return '';
+    const delayed = isDelayedOrder(order)
+      ? `<button class="order-mini-action active-delay" data-action="clearDelayed" data-id="${order.id}">Clear Delayed</button>`
+      : `<button class="order-mini-action" data-action="markDelayed" data-id="${order.id}">◷ Mark Delayed</button>`;
+    const late = isLateInputOrder(order)
+      ? `<button class="order-mini-action active-late" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`
+      : `<button class="order-mini-action" data-action="markLateInput" data-id="${order.id}">△ Mark Late Input</button>`;
+    const hold = isHeldOrder(order)
+      ? ''
+      : `<button class="order-mini-action" data-action="hold" data-id="${order.id}">Ⅱ Put On Hold</button>`;
+    return `<div class="order-mini-actions">${delayed}${late}${hold}</div>`;
+  }
+
+  async function listFromOrders(order) {
+    if (!confirm(`Confirm ${order.order_number} is already written in the preparing notebook?`)) return;
+    const result = await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'list'});
+    if (result.error) throw result.error;
+    TF.toast(`${order.order_number} listed in notebook`);
+    await loadOrders();
+  }
+
+  async function startPackingFromOrders(order) {
+    if (!isListedForPacking(order)) throw new Error('List this order in the notebook first.');
+    if (!hasFulfillment(order)) throw new Error('Set fulfillment first.');
+    if (!['paid','overpaid'].includes(order.payment_status) || TF.num(order.pending_payment_count)>0) throw new Error('Verify full payment first.');
+    if (TF.num(order.shortage_quantity)>0) throw new Error('This order is still short on stock.');
+    await quickStatus(order,'packing');
+  }
+
+  async function markPackedFromOrders(order) {
+    if (!confirm(`Mark ${order.order_number} as fully packed?`)) return;
+    const result = await TF.state.supa.rpc('update_order_operations_v14',{
+      p_order_id:order.id,
+      p_status:'ready_to_ship',
+      p_fulfillment_method:order.fulfillment_method,
+      p_tracking_number:isJnt(order)?(order.tracking_number||''):'',
+      p_actual_courier_cost:order.courier_cost_finalized?order.actual_courier_cost:null,
+      p_shipped_date:null,
+      p_delivered_date:null,
+      p_customer_update_note:order.customer_update_note||'',
+      p_status_note:`Packing completed from Orders by ${TF.state.profile?.full_name||TF.state.profile?.email||'Staff'}`
+    });
+    if (result.error) throw result.error;
+    if (isJnt(order)) {
+      const parcel = await TF.state.supa.rpc('fulfillment_set_parcel_count_v2',{p_order_id:order.id,p_count:1});
+      if (parcel.error) throw parcel.error;
     }
-    if (simpleStatus(order) === 'processing') {
-      if (isJnt(order) && !order.tracking_number) return `<button class="btn primary small" data-action="openTracking" data-id="${order.id}">Add Tracking</button>`;
-      return `<button class="btn primary small" data-action="complete" data-id="${order.id}">Mark Delivered</button>`;
+    TF.toast(`${order.order_number} marked packed`);
+    await loadOrders();
+  }
+
+  function primaryOrderAction(order) {
+    if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
+    if (isHeldOrder(order)) return `<button class="workflow-primary hold-action" data-action="releaseHold" data-id="${order.id}">▶ Release Hold</button>`;
+    if (simpleStatus(order)==='delivered') return '<span class="action-state completed">Completed</span>';
+    if (TF.num(order.pending_payment_count)>0) return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Review Payment</button>`;
+    if ((TF.can('create_orders')||TF.can('edit_orders')) && ['unpaid','partial'].includes(order.payment_status)) return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Submit Payment</button>`;
+
+    if (['confirmed','ready_to_pack'].includes(order.status)) {
+      if (!hasFulfillment(order)) return `<button class="workflow-primary" data-action="view" data-id="${order.id}">Set Fulfillment</button>`;
+      if (!isListedForPacking(order)) return `<button class="workflow-primary" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`;
+      return `<button class="workflow-primary" data-action="startPackingV2" data-id="${order.id}">◇ Start Packing</button>`;
+    }
+    if (order.status==='packing') return `<button class="workflow-primary" data-action="markPackedV2" data-id="${order.id}">✓ Mark Packed</button>`;
+    if (order.status==='ready_to_ship' && isJnt(order)) return `<a class="workflow-primary link-primary" href="./waybill.html?order=${encodeURIComponent(order.id)}">↗ Open Shipment</a>`;
+    if (simpleStatus(order)==='processing') {
+      if (isJnt(order) && !order.tracking_number) return `<a class="workflow-primary link-primary" href="./waybill.html?order=${encodeURIComponent(order.id)}">↗ Open Shipment</a>`;
+      return `<button class="workflow-primary" data-action="complete" data-id="${order.id}">Mark Delivered</button>`;
     }
     return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View</button>`;
   }
 
   function orderActions(order) {
-    return `<div class="clean-order-actions">
+    return `<div class="workflow-action-cell">
       ${primaryOrderAction(order)}
-      <button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View</button>
-      <details class="order-more-menu">
-        <summary aria-label="More actions">⋮</summary>
-        <div class="order-more-panel">${quickMenuActions(order)}</div>
-      </details>
+      <button class="workflow-view-link" data-action="view" data-id="${order.id}">View details</button>
     </div>`;
   }
 
@@ -921,10 +987,10 @@
           const paid = ['paid', 'overpaid'].includes(order.payment_status);
           return `<tr data-open-row="${order.id}" class="clean-order-row ${alert ? 'attention-row' : ''} ${['cancelled', 'refunded'].includes(order.status) ? 'cancelled-order-row' : ''}">
             <td data-label="Select"><input type="checkbox" data-select-order="${order.id}" ${selectedOrderIds.has(order.id) ? 'checked' : ''}></td>
-            <td data-label="Order"><strong class="order-number-text">${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small>${workflowBadges(order)}${['cancelled', 'refunded'].includes(order.status) ? '<span class="cancelled-mini">Cancelled</span>' : ''}</td>
+            <td data-label="Order"><strong class="order-number-text">${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small>${workflowBadges(order)}${secondaryWorkflowActions(order)}${['cancelled', 'refunded'].includes(order.status) ? '<span class="cancelled-mini">Cancelled</span>' : ''}</td>
             <td data-label="Customer"><strong class="customer-name-text">${TF.esc(order.customer_name)}</strong><div class="customer-subline"><span>${TF.esc(order.phone || 'No phone')}</span>${order.facebook_profile ? `<a class="facebook-mini-link" href="${TF.esc(facebookUrl(order.facebook_profile))}" target="_blank" rel="noopener noreferrer" title="Open Facebook profile">f</a>` : ''}</div></td>
             <td data-label="Fulfillment">${fulfillmentBadge(order)}</td>
-            <td data-label="Status">${simpleStatusPill(order)}</td>
+            <td data-label="Status">${workflowStatusPill(order)}</td>
             <td data-label="Payment">${TF.num(order.pending_payment_count) > 0
               ? `<span class="payment-state is-submitted">For Verification</span><small>${TF.esc(order.latest_submission_account_name || 'Submitted account')}</small>`
               : `<span class="payment-state ${paid ? 'is-paid' : order.payment_status === 'partial' ? 'is-partial' : 'is-unpaid'}">${TF.esc(TF.statusLabel(order.payment_status))}</span><small>${TF.esc(order.latest_payment_account_name || 'No account')}</small>`}</td>
@@ -1507,6 +1573,9 @@ Thank you for ordering!`
         if (button.dataset.action === 'complete') await completeOrder(order);
         if (button.dataset.action === 'hold') await setOrderHold(order,true);
         if (button.dataset.action === 'releaseHold') await setOrderHold(order,false);
+        if (button.dataset.action === 'listNotebook') await listFromOrders(order);
+        if (button.dataset.action === 'startPackingV2') await startPackingFromOrders(order);
+        if (button.dataset.action === 'markPackedV2') await markPackedFromOrders(order);
         if (button.dataset.action === 'markDelayed') await setOrderFlag(order,'delayed',true);
         if (button.dataset.action === 'clearDelayed') await setOrderFlag(order,'delayed',false);
         if (button.dataset.action === 'markLateInput') await setOrderFlag(order,'late_input',true);
