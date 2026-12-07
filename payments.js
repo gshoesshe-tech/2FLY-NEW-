@@ -58,8 +58,10 @@
   function updateBulkBar(){
     const bar=TF.$('paymentBulkBar');
     if(!bar) return;
-    bar.classList.toggle('hidden',selectedPayments.size===0);
-    TF.$('paymentSelectedCount').textContent=`${selectedPayments.size} selected`;
+    const accountSelected=TF.$('paymentAccountFilter')?.value!=='all';
+    const visibleCount=filterRows().length;
+    bar.classList.toggle('hidden',!accountSelected||visibleCount===0);
+    TF.$('paymentSelectedCount').textContent=`${selectedPayments.size} selected · ${visibleCount} visible`;
   }
 
   async function render(){
