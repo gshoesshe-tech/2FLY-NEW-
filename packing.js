@@ -213,6 +213,13 @@
       await updateStatus(current, 'ready_to_ship', `Packing completed by ${name}; ready to ship`);
       const confirmed = await freshOrder(order.id);
       if (confirmed.status !== 'ready_to_ship') throw new Error('Ready-to-Ship update did not save. Refresh and try again.');
+      if (confirmed.fulfillment_method === 'jnt') {
+        const parcelResult = await TF.state.supa.rpc('fulfillment_set_parcel_count_v2', {
+          p_order_id: confirmed.id,
+          p_count: 1
+        });
+        if (parcelResult.error) throw parcelResult.error;
+      }
       TF.toast(`${order.order_number} is Ready to Ship`);
       await load();
     } finally {
