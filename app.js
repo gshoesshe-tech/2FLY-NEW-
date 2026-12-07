@@ -645,14 +645,11 @@
   }
 
   function isLateInputOrder(order) {
-    const orderDate = TF.isoDate(order.order_date);
-    const enteredDate = TF.isoDate(order.created_at);
-    return Boolean(orderDate && enteredDate && enteredDate > orderDate);
+    return Boolean(fulfillmentState(order)?.late_input);
   }
 
   function isDelayedOrder(order) {
-    if (['shipped','delivered','cancelled','refunded'].includes(order.status)) return false;
-    return TF.daysBetween(order.order_date || order.created_at) >= 3;
+    return Boolean(fulfillmentState(order)?.delayed);
   }
 
   function isHeldOrder(order) {
@@ -849,6 +846,12 @@
     if (TF.can('edit_orders')) {
       if (isHeldOrder(order)) actions.push(`<button type="button" data-action="releaseHold" data-id="${order.id}">Release Hold</button>`);
       else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="hold" data-id="${order.id}">Put On Hold</button>`);
+
+      if (isDelayedOrder(order)) actions.push(`<button type="button" data-action="clearDelayed" data-id="${order.id}">Clear Delayed</button>`);
+      else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="markDelayed" data-id="${order.id}">Mark Delayed</button>`);
+
+      if (isLateInputOrder(order)) actions.push(`<button type="button" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`);
+      else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="markLateInput" data-id="${order.id}">Mark Late Input</button>`);
     }
     if (TF.can('edit_orders') && ['confirmed', 'ready_to_pack'].includes(order.status) && hasFulfillment(order) && ['paid', 'overpaid'].includes(order.payment_status) && TF.num(order.shortage_quantity) <= 0) actions.push(`<a href="./packing.html">Open Packing Queue</a>`);
     if (TF.can('update_tracking') && simpleStatus(order) === 'processing') {
@@ -1439,6 +1442,31 @@ Thank you for ordering!`
     await loadOrders();
   }
 
+  async function setOrderFlag(order, flag, enabled) {
+    if (!TF.can('edit_orders')) throw new Error('You do not have permission to change order flags.');
+
+    const label = flag === 'delayed' ? 'Delayed' : 'Late Input';
+    let reason = null;
+
+    if (enabled) {
+      reason = prompt(`Reason for marking ${order.order_number} as ${label}:`, flag === 'late_input' ? 'late input due to backlogs' : '');
+      if (reason === null) return;
+    } else if (!confirm(`Clear ${label} from ${order.order_number}?`)) {
+      return;
+    }
+
+    const result = await TF.state.supa.rpc('fulfillment_flag_order_v2', {
+      p_order_id: order.id,
+      p_flag: flag,
+      p_enabled: enabled,
+      p_reason: enabled ? (reason || '').trim() : null
+    });
+    if (result.error) throw result.error;
+
+    TF.toast(enabled ? `${order.order_number} marked ${label}` : `${label} cleared`);
+    await loadOrders();
+  }
+
   async function tableAction(event) {
     if (event.target.id === 'selectAllOrders') {
       const rows = filterRows();
@@ -1479,6 +1507,10 @@ Thank you for ordering!`
         if (button.dataset.action === 'complete') await completeOrder(order);
         if (button.dataset.action === 'hold') await setOrderHold(order,true);
         if (button.dataset.action === 'releaseHold') await setOrderHold(order,false);
+        if (button.dataset.action === 'markDelayed') await setOrderFlag(order,'delayed',true);
+        if (button.dataset.action === 'clearDelayed') await setOrderFlag(order,'delayed',false);
+        if (button.dataset.action === 'markLateInput') await setOrderFlag(order,'late_input',true);
+        if (button.dataset.action === 'clearLateInput') await setOrderFlag(order,'late_input',false);
       } catch (error) {
         TF.fail(error, 'Order action failed');
       }
