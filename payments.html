@@ -41,6 +41,7 @@
             </div>
             <p class="muted">Passwords and PDF files stay in the browser. Statement text is sent to your Supabase database for validation; only transaction fields and import audit records are stored. Never import a customer-provided or edited statement.</p>
             <div id="statementPreviewResult" aria-live="polite"></div>
+            <details style="margin-top:12px"><summary>Recent import history for selected account</summary><div id="statementHistory" class="simple-lines">Select an account to see recent imports.</div></details>
             <div id="statementSaveWrap" class="hidden">
               <label><input type="checkbox" id="statementAttest"> I checked the receiving wallet and confirm this is the complete official GCash statement. Import only validated rows; exclude any flagged rows.</label>
               <button type="button" class="btn primary" id="statementSave" disabled>Save validated transactions</button>
