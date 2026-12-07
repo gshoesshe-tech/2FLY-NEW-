@@ -414,7 +414,7 @@
     if ($('userEmail')) $('userEmail').textContent = state.profile.full_name || state.profile.email || state.session.user.email || '—';
     if ($('userRole')) $('userRole').textContent = String(state.role).toUpperCase();
     const active = document.body.dataset.page==='orders'&&new URLSearchParams(location.search).get('scope')==='new'?'orders-new':document.body.dataset.page;
-    $('[data-nav]').forEach((link) => link.classList.toggle('active', link.dataset.nav === active));
+    document.querySelectorAll('[data-nav]').forEach((link) => link.classList.toggle('active', link.dataset.nav === active));
     if ($('logoutBtn')) $('logoutBtn').addEventListener('click', async () => {
       await state.supa.auth.signOut();
       location.replace('./index.html');
