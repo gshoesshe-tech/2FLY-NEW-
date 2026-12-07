@@ -6,15 +6,17 @@
   let activeTab='review';
   let visibleLimit=100;
   const selected=new Set();
+  let busy=false;
+  const correctionStatuses=['shipped','delivered','cancelled'];
 
   const inactiveStatuses=new Set(['cancelled','refunded','delivered','shipped']);
 
-  async function fetchAll(table){
+  async function fetchAll(table,sort='created_at',columns='*'){
     const all=[];
     const size=1000;
     for(let from=0;from<50000;from+=size){
-      const result=await TF.state.supa.from(table).select('*')
-        .order('created_at',{ascending:false})
+      const result=await TF.state.supa.from(table).select(columns)
+        .order(sort,{ascending:false}).order(table==='v_legacy_status_latest_v1'?'order_id':'id',{ascending:false})
         .range(from,from+size-1);
       if(result.error) throw result.error;
       const rows=result.data||[];
@@ -78,7 +80,10 @@
     const tone=['shipped','delivered'].includes(row.status)?'ok':
       ['cancelled','refunded'].includes(row.status)?'danger':
       ['draft','payment_review','ready_to_ship','packing'].includes(row.status)?'warn':'';
-    return `<span class="pill ${tone}">${TF.esc(statusText(row))}</span>`;
+    const c=row.correction;
+    const note=c&&c.corrected_status&&c.original_status===row.original_status
+      ? '<small>Corrected • '+TF.esc(c.actor_name)+' • '+TF.esc(TF.formatDate(c.corrected_at))+'</small>' : '';
+    return '<span class="pill '+tone+'">'+TF.esc(statusText(row))+'</span>'+note;
   }
 
   function checkbox(row){
@@ -89,7 +94,12 @@
     if(activeTab==='carried'){
       return `<button class="btn small" type="button" data-return-legacy="${row.id}">Return to Legacy</button>`;
     }
-    return `<button class="btn small primary" type="button" data-carry-over="${row.id}">Carry Over</button>`;
+    const corrected=row.correction && row.correction.corrected_status && row.correction.original_status===row.original_status;
+    const actions=corrected
+      ? '<button class="btn small" type="button" data-undo-correction="'+row.id+'">Undo Correction</button>'
+      : '<button class="btn small primary" type="button" data-carry-over="'+row.id+'">Carry Over</button>';
+    return actions+' <button class="btn small" type="button" data-correct="'+row.id+'">Quick Update</button> <button class="btn small" type="button" data-history="'+row.id+'">History</button>';
+
   }
 
   function tableRow(row){
@@ -126,6 +136,10 @@
     bar.classList.toggle('hidden',selected.size===0);
     TF.$('legacySelectedCount').textContent=`${selected.size} selected`;
     const carriedMode=activeTab==='carried';
+    TF.$('legacyCorrectionControls').classList.toggle('hidden',carriedMode);
+    TF.$('legacyBulkAction').disabled=busy||(!carriedMode&&legacy.some(r=>selected.has(r.id)&&r.correction?.corrected_status&&r.correction.original_status===r.original_status));
+    TF.$('legacyBulkCorrect').disabled=busy;
+    TF.$('legacyBulkUndo').disabled=busy;
     TF.$('legacyBulkAction').textContent=carriedMode?'Return Selected to Legacy':'Carry Over Selected';
     TF.$('legacyBulkHint').textContent=carriedMode
       ? 'Returning removes the manual carry-over and restores the automatic Legacy rule.'
@@ -148,7 +162,7 @@
     TF.$('legacyList').innerHTML=`
       <div class="legacy-mobile-list">${shown.map(mobileCard).join('')||'<div class="empty">No records found.</div>'}</div>
       <div class="table-wrap legacy-table-wrap"><table class="legacy-table">
-        <thead><tr><th></th><th>Order</th><th>Customer</th><th>Qty</th><th>Status</th><th>Payment</th><th>Fulfillment</th><th>Tracking</th><th>Action</th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-select-visible aria-label="Select visible orders" ${shown.length&&shown.every(r=>selected.has(r.id))?'checked':''}></th><th>Order</th><th>Customer</th><th>Qty</th><th>Status</th><th>Payment</th><th>Fulfillment</th><th>Tracking</th><th>Action</th></tr></thead>
         <tbody>${shown.map(tableRow).join('')||'<tr><td colspan="9" class="empty">No records found.</td></tr>'}</tbody>
       </table></div>
       ${shown.length<rows.length?`<div class="legacy-more"><button class="btn" data-legacy-more type="button">Show 100 More</button><small>Showing ${shown.length.toLocaleString()} of ${rows.length.toLocaleString()}</small></div>`:''}
@@ -164,7 +178,8 @@
   }
 
   async function changeScope(ids,scope){
-    if(!ids.length) return;
+    if(!ids.length || busy) return;
+    if(scope==='current' && legacy.some(r=>ids.includes(r.id)&&r.correction?.corrected_status&&r.correction.original_status===r.original_status)) throw new Error('Undo historical corrections before carrying these orders over.');
     const returning=scope==='auto';
     const message=returning
       ? `Return ${ids.length} selected order(s) to Legacy Archive?`
@@ -183,11 +198,17 @@
   }
 
   async function load(){
-    const [legacyRows,carriedRows]=await Promise.all([
-      fetchAll('v_legacy_orders_v1'),
-      fetchAll('v_carried_over_orders_v1')
+    const columns='id,order_number,order_date,created_at,customer_name,phone,total_quantity,status,payment_status,pending_payment_count,fulfillment_method,tracking_number';
+    const [legacyRows,carriedRows,corrections]=await Promise.all([
+      fetchAll('v_legacy_orders_v1','created_at',columns),
+      fetchAll('v_carried_over_orders_v1','created_at',columns),
+      fetchAll('v_legacy_status_latest_v1','id')
     ]);
-    legacy=legacyRows;
+    const map=new Map(corrections.map(c=>[c.order_id,c]));
+    legacy=legacyRows.map(row=>{
+      const correction=map.get(row.id);
+      return {...row,original_status:row.status,correction,status:correction?.corrected_status&&correction.original_status===row.status?correction.corrected_status:row.status};
+    });
     carried=carriedRows;
     for(const id of [...selected]){
       const pool=activeTab==='carried'?carried:legacy;
@@ -197,6 +218,36 @@
     render();
   }
 
+  async function correct(ids,status){
+    if(busy||activeTab==='carried'||!ids.length)return;
+    if(ids.length>100)throw new Error('Select at most 100 orders per update.');
+    const rows=ids.map(id=>legacy.find(r=>r.id===id));
+    if(rows.some(r=>!r))throw new Error('Refresh the archive first.');
+    if(status!==null&&!correctionStatuses.includes(status))throw new Error('Choose a valid status.');
+    if(status===null&&rows.some(r=>!r.correction?.corrected_status||r.correction.original_status!==r.original_status))throw new Error('Select only orders with an active correction to undo.');
+    const label=status===null?'Undo historical correction':'Mark as '+TF.statusLabel(status);
+    const reason=prompt(label+' for '+ids.length+' order(s). Enter confirmation source / reason (e.g. courier tracking confirmed):');
+    if(reason===null)return;
+    if(!reason.trim()||reason.trim().length>500)throw new Error('Enter a reason of 1–500 characters.');
+    if(!confirm(label+' for '+ids.length+' order(s)? This changes the archive display only; payments, shipment dates and Current Ops are unchanged.'))return;
+    busy=true;renderBulk();
+    try{
+      const result=await TF.state.supa.rpc('correct_legacy_status_v1',{p_orders:rows.map(r=>({id:r.id,revision:r.correction?.id??null,original_status:r.original_status})),p_status:status,p_reason:reason.trim()});
+      if(result.error)throw result.error;
+      selected.clear();
+      TF.toast(result.data+' historical correction(s) saved');
+      await load();
+    }finally{busy=false;renderBulk();}
+  }
+
+  async function history(id){
+    const result=await TF.state.supa.from('legacy_status_audit_v1').select('previous_status,corrected_status,original_status,reason,actor_name,corrected_at').eq('order_id',id).order('id',{ascending:false}).limit(100);
+    if(result.error)throw result.error;
+    const rows=result.data||[];
+    const dialog=TF.$('legacyHistoryDialog');
+    TF.$('legacyHistoryContent').textContent=rows.length?rows.map(r=>TF.formatDate(r.corrected_at)+' • '+r.actor_name+'\n'+TF.statusLabel(r.previous_status)+' → '+(r.corrected_status?TF.statusLabel(r.corrected_status):'Original: '+TF.statusLabel(r.original_status))+'\n'+r.reason).join('\n\n'):'No corrections recorded.';
+    dialog.showModal();
+  }
   function reset(){
     visibleLimit=100;
     selected.clear();
@@ -218,15 +269,33 @@
       TF.$('legacySort').value='newest';
       reset();
     });
+    TF.$('legacyBulkCorrect').addEventListener('click',()=>correct([...selected],TF.$('legacyCorrectionStatus').value).catch(e=>TF.fail(e,'Correction failed')));
+    TF.$('legacyBulkUndo').addEventListener('click',()=>correct([...selected],null).catch(e=>TF.fail(e,'Undo failed')));
+    TF.$('legacyHistoryClose').addEventListener('click',()=>TF.$('legacyHistoryDialog').close());
     TF.$('legacyClearSelection').addEventListener('click',()=>{selected.clear();render();});
     TF.$('legacyBulkAction').addEventListener('click',()=>changeScope([...selected],activeTab==='carried'?'auto':'current').catch(e=>TF.fail(e,'Scope update failed')));
     TF.$('legacyList').addEventListener('change',event=>{
+      if(event.target.closest('[data-select-visible]')){
+        const checked=event.target.checked;
+        filtered().slice(0,visibleLimit).forEach(r=>checked?selected.add(r.id):selected.delete(r.id));
+        render();return;
+      }
       const box=event.target.closest('[data-legacy-select]');
       if(!box) return;
       box.checked?selected.add(box.dataset.legacySelect):selected.delete(box.dataset.legacySelect);
-      renderBulk();
+      render();
     });
     TF.$('legacyList').addEventListener('click',event=>{
+      const quick=event.target.closest('[data-correct]');
+      if(quick){
+        const status=prompt('Historical status: enter shipped, delivered or cancelled','delivered');
+        if(status!==null)return correct([quick.dataset.correct],status.trim().toLowerCase()).catch(e=>TF.fail(e,'Correction failed'));
+        return;
+      }
+      const undo=event.target.closest('[data-undo-correction]');
+      if(undo)return correct([undo.dataset.undoCorrection],null).catch(e=>TF.fail(e,'Undo failed'));
+      const hist=event.target.closest('[data-history]');
+      if(hist)return history(hist.dataset.history).catch(e=>TF.fail(e,'History failed'));
       const carry=event.target.closest('[data-carry-over]');
       if(carry) return changeScope([carry.dataset.carryOver],'current').catch(e=>TF.fail(e,'Carry over failed'));
       const back=event.target.closest('[data-return-legacy]');
