@@ -44,7 +44,7 @@
 
   async function load() {
     const result = await TF.state.supa
-      .from('v_daily_ops_orders_v16')
+      .from('v_current_ops_orders_v1')
       .select('*')
       .eq('fulfillment_method', 'jnt')
       .order('last_activity_at', { ascending: false })
