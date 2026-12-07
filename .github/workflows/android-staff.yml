@@ -24,8 +24,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - run: sdkmanager --version
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - run: npm install --no-audit --no-fund
       - run: npm run android
       - run: bash android/gradlew -p android assembleDebug --no-daemon
