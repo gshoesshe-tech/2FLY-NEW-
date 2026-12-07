@@ -363,7 +363,7 @@
     const bottom = document.createElement('nav');
     bottom.className='mobile-bottom-nav';
     bottom.innerHTML=items.map(([key,href,icon,label])=>`
-      <a href="${href}" class="${active===key || (key==='home' && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('orderpage')&&active==='orders')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
+      <a href="${href}" class="${active===key || (key==='home' && !['orders','packing','waybill'].includes(active) && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
         <span>${icon}</span><small>${label}</small>
       </a>`).join('')+`
       <button type="button" data-mobile-more><span>☰</span><small>More</small></button>`;
