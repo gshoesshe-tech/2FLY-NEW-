@@ -1199,6 +1199,19 @@
     return rows;
   }
 
+  async function fetchOrderScope(editId) {
+    const rows=[];
+    const size=250;
+    for(let offset=0;offset<200000;offset+=size){
+      const result=await TF.state.supa.rpc('list_orders_split_v1',{p_scope:newOperation?'current':'legacy',p_offset:offset,p_limit:size,p_order_id:editId||null});
+      if(result.error)throw new Error('Orders: '+result.error.message);
+      const page=result.data||[];
+      rows.push(...page);
+      if(page.length<size||editId)return rows;
+    }
+    throw new Error('Orders exceed the supported load limit.');
+  }
+
   async function loadOrders() {
     const params = new URLSearchParams(location.search);
     const editId = params.get('edit');
@@ -1215,15 +1228,8 @@
       const correctScope=lookup.data.ops_scope==='current';
       if(correctScope!==newOperation){ if(correctScope)params.set('scope','new');else params.delete('scope');location.replace('./orderpage.html?'+params.toString());return; }
     }
-    const sourceTable='v_orders_split_summary_v1';
     const [orderRows, paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
-      fetchAllRows(sourceTable, '*', {
-        eq: editId ? {id:editId} : {ops_scope:newOperation?'current':'legacy'},
-        order: [
-          { column: 'order_date', ascending: false },
-          { column: 'created_at', ascending: false }, {column:'id',ascending:true}
-        ]
-      }),
+      fetchOrderScope(editId),
       fetchAllRows('payments', 'order_id,payment_date,status', {
         eq: { status: 'verified' },
         order: [{ column: 'payment_date', ascending: true },{column:'id',ascending:true}]
