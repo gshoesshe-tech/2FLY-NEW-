@@ -42,6 +42,24 @@
     return all;
   }
 
+  async function fetchShippingOrders(){
+    const all=[];
+    const size=1000;
+    for(let from=0;from<50000;from+=size){
+      const result=await TF.state.supa
+        .from('v_daily_ops_orders_v16')
+        .select('id,order_number,customer_name,phone,address,order_date,fulfillment_method,status,payment_status,pending_payment_count,total_quantity,tracking_number,ready_to_ship_at,shipped_at,delivered_at,last_status_at')
+        .in('status',['ready_to_ship','shipped','delivered'])
+        .order('last_status_at',{ascending:false})
+        .range(from,from+size-1);
+      if(result.error) throw result.error;
+      const page=result.data||[];
+      all.push(...page);
+      if(page.length<size) break;
+    }
+    return all;
+  }
+
   async function fetchShipments(ids){
     const all=[];
     for(let i=0;i<ids.length;i+=100){
@@ -157,15 +175,21 @@
     const sort=TF.$('notebookSort').value;
     const range=TF.presetRange(preset);
 
-    let rows=states.map(state=>{
-      const order=orderMap.get(state.order_id);
-      if(!order) return null;
-      const parcels=shipmentMap.get(order.id)||[];
-      return {state,order,parcels};
-    }).filter(Boolean);
-
-    if(activeTab==='shipping'){
-      rows=rows.filter(({order})=>Boolean(order.ready_to_ship_at)||['ready_to_ship','shipped','delivered'].includes(order.status));
+    let rows;
+    if(activeTab==='prepare'){
+      rows=states.map(state=>{
+        const order=orderMap.get(state.order_id);
+        if(!order) return null;
+        return {state,order,parcels:shipmentMap.get(order.id)||[]};
+      }).filter(Boolean);
+    }else{
+      rows=orders
+        .filter(order=>Boolean(order.ready_to_ship_at)||['ready_to_ship','shipped','delivered'].includes(order.status))
+        .map(order=>({
+          state:stateMap.get(order.id)||{order_id:order.id,listed_at:null,listed_name:'—',invoice_sent_at:null,invoice_sent_name:null,delayed:false,late_input:false},
+          order,
+          parcels:shipmentMap.get(order.id)||[]
+        }));
     }
 
     rows=rows.filter(({state,order,parcels})=>{
@@ -312,10 +336,13 @@
     const today=TF.today();
     TF.$('notebookListedToday').textContent=states.filter(s=>manilaDateTimeDate(s.listed_at)===today).length.toLocaleString();
 
-    const shippingRows=states.map(state=>{
-      const order=orderMap.get(state.order_id);
-      return order?{state,order,parcels:shipmentMap.get(order.id)||[]}:null;
-    }).filter(Boolean).filter(({order})=>Boolean(order.ready_to_ship_at)||['ready_to_ship','shipped','delivered'].includes(order.status));
+    const shippingRows=orders
+      .filter(order=>Boolean(order.ready_to_ship_at)||['ready_to_ship','shipped','delivered'].includes(order.status))
+      .map(order=>({
+        state:stateMap.get(order.id)||{order_id:order.id,invoice_sent_at:null,invoice_sent_name:null},
+        order,
+        parcels:shipmentMap.get(order.id)||[]
+      }));
 
     TF.$('notebookPackedToday').textContent=shippingRows.filter(({order})=>manilaDateTimeDate(packedInfo(order).at)===today).length.toLocaleString();
     TF.$('notebookWaybillCount').textContent=shippingRows.filter(({order,parcels})=>
@@ -333,11 +360,20 @@
   }
 
   async function load(){
-    states=await fetchAllStates();
-    const ids=states.map(row=>row.order_id);
-    orders=await fetchOrders(ids);
-    orderMap=new Map(orders.map(order=>[order.id,order]));
+    const [listedStates,shippingOrders]=await Promise.all([
+      fetchAllStates(),
+      fetchShippingOrders()
+    ]);
+    states=listedStates;
     stateMap=new Map(states.map(state=>[state.order_id,state]));
+
+    const listedIds=states.map(row=>row.order_id);
+    const listedOrders=await fetchOrders(listedIds);
+    const merged=new Map();
+    for(const order of [...listedOrders,...shippingOrders]) merged.set(order.id,order);
+    orders=[...merged.values()];
+    orderMap=merged;
+
     const packedIds=orders.filter(order=>Boolean(order.ready_to_ship_at)||['ready_to_ship','shipped','delivered'].includes(order.status)).map(order=>order.id);
     const [shipmentRows,activityMap]=await Promise.all([
       fetchShipments(packedIds),
