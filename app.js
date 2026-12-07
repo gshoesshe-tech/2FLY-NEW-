@@ -10,6 +10,8 @@
   const isOldOrder = order => order?.ops_scope==='legacy';
   let ordersLoaded=false;
   let orderLoadVersion=0;
+  const orderPageSize=50;
+  let orderPage=0, lastFilterKey='', visibleOrders=[];
   let parsedItems = [];
   let orders = [];
   let activeOrder = null;
@@ -1140,9 +1142,15 @@
   function renderOrders() {
     if (!isListPage() || !ordersLoaded) return;
     refreshWorkflowTabs();
-    const rows = filterRows();
+    const matches = filterRows();
+    const filterKey=JSON.stringify([orderWorkflowTab,...['orderSearch','orderDateBasis','orderDatePreset','orderFilter','orderPaymentFilter','orderFulfillmentFilter','orderSort','orderStartDate','orderEndDate'].map(id=>TF.$(id)?.value)]);
+    if(filterKey!==lastFilterKey){orderPage=0;lastFilterKey=filterKey;}
+    const pageCount=Math.max(1,Math.ceil(matches.length/orderPageSize));
+    orderPage=Math.min(orderPage,pageCount-1);
+    const rows=matches.slice(orderPage*orderPageSize,(orderPage+1)*orderPageSize);
+    visibleOrders=rows;
     [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id)) selectedOrderIds.delete(id); });
-    TF.$('orderResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'}`;
+    TF.$('orderResultCount').textContent = `${matches.length.toLocaleString()} order${matches.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
     TF.$('ordersTable').innerHTML = `
       <div class="mobile-order-list">
@@ -1175,15 +1183,17 @@
             <td data-label="Action">${orderActions(order)}</td>
           </tr>`;
         }).join('') || '<tr><td colspan="11" class="empty">No orders found.</td></tr>'}</tbody>
-      </table>`;
+      </table>
+      <div class="card-body" style="display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap"><button class="btn" type="button" data-order-page="prev" ${orderPage===0?'disabled':''}>Previous</button><span class="muted">${matches.length?orderPage*orderPageSize+1:0}–${Math.min((orderPage+1)*orderPageSize,matches.length)} of ${matches.length.toLocaleString()} · Page ${orderPage+1} / ${pageCount}</span><button class="btn" type="button" data-order-page="next" ${orderPage+1>=pageCount?'disabled':''}>Next</button></div>`;
     updateBulkBar();
   }
 
   async function fetchAllRows(table, columns, options = {}) {
-    const pageSize = 250;
+    const pageSize = 500;
     const rows = [];
     for (let from = 0; from < 200000; from += pageSize) {
       let query = TF.state.supa.from(table).select(columns);
+      if (options.ids) query=query.in('order_id',options.ids);
       if (options.eq) {
         for (const [column, value] of Object.entries(options.eq)) query = query.eq(column, value);
       }
@@ -1201,7 +1211,7 @@
 
   async function fetchOrderScope(editId) {
     const rows=[];
-    const size=250;
+    const size=500;
     for(let offset=0;offset<200000;offset+=size){
       const result=await TF.state.supa.rpc('list_orders_split_v1',{p_scope:newOperation?'current':'legacy',p_offset:offset,p_limit:size,p_order_id:editId||null});
       if(result.error)throw new Error('Orders: '+result.error.message);
@@ -1228,22 +1238,25 @@
       const correctScope=lookup.data.ops_scope==='current';
       if(correctScope!==newOperation){ if(correctScope)params.set('scope','new');else params.delete('scope');location.replace('./orderpage.html?'+params.toString());return; }
     }
-    const [orderRows, paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
-      fetchOrderScope(editId),
-      fetchAllRows('payments', 'order_id,payment_date,status', {
+    const orderRows=await fetchOrderScope(editId);
+    if(version!==orderLoadVersion)return;
+    const relatedIds=(newOperation||editId)&&orderRows.length<=100?orderRows.map(r=>r.id):null;
+    const related=(table,columns,options)=>relatedIds?.length===0?Promise.resolve([]):fetchAllRows(table,columns,{...options,ids:relatedIds});
+    const [paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
+      related('payments', 'order_id,payment_date,status', {
         eq: { status: 'verified' },
         order: [{ column: 'payment_date', ascending: true },{column:'id',ascending:true}]
       }),
-      fetchAllRows('order_items', 'order_id,category_id,product_name,sku,quantity', {
+      related('order_items', 'order_id,category_id,product_name,sku,quantity', {
         order: [
           { column: 'order_id', ascending: true },
           { column: 'line_number', ascending: true },{column:'id',ascending:true}
         ]
       }),
-      fetchAllRows('fulfillment_order_state_v2', '*', {
+      related('fulfillment_order_state_v2', '*', {
         order: [{ column: 'order_id', ascending: true }]
       }),
-      fetchAllRows('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
+      related('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
         order: [{ column: 'parcel_number', ascending: true },{column:'id',ascending:true}]
       })
     ]);
@@ -1731,8 +1744,10 @@ Thank you for ordering!`
   }
 
   async function tableAction(event) {
+    const pager=event.target.closest('[data-order-page]');
+    if(pager){orderPage=Math.max(0,orderPage+(pager.dataset.orderPage==='next'?1:-1));renderOrders();return;}
     if (event.target.id === 'selectAllOrders') {
-      const rows = filterRows();
+      const rows = visibleOrders;
       if (event.target.checked) rows.forEach((order) => selectedOrderIds.add(order.id));
       else rows.forEach((order) => selectedOrderIds.delete(order.id));
       renderOrders();
@@ -1930,7 +1945,8 @@ Thank you for ordering!`
     if (isListPage()) {
       renderSavedFilters();
       applyQueryFilter();
-      TF.$('orderSearch').addEventListener('input', renderOrders);
+      let searchTimer;
+      TF.$('orderSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(renderOrders,120);});
       ['orderDateBasis', 'orderFilter', 'orderPaymentFilter', 'orderFulfillmentFilter', 'orderSort', 'orderStartDate', 'orderEndDate'].forEach((id) => TF.$(id).addEventListener('change', renderOrders));
       TF.$('orderDatePreset').addEventListener('change', () => { updateOrderDateControls(); renderOrders(); });
       TF.$('clearOrderFilters').addEventListener('click', clearOrderFilters);
