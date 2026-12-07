@@ -14,7 +14,7 @@
   async function loadOrders(ids){
     const map=new Map();
     for(let i=0;i<ids.length;i+=150){
-      const result=await TF.state.supa.from('v_daily_ops_orders_v16').select('id,order_number,customer_name,phone,total_due,verified_total_paid,remaining_balance,payment_status').in('id',ids.slice(i,i+150));
+      const result=await TF.state.supa.from('v_current_ops_orders_v1').select('id,order_number,customer_name,phone,total_due,verified_total_paid,remaining_balance,payment_status').in('id',ids.slice(i,i+150));
       if(result.error) throw result.error;
       (result.data||[]).forEach(row=>map.set(row.id,row));
     }
@@ -168,7 +168,7 @@
   }
 
   async function load(){
-    const result=await TF.state.supa.from('v_payment_verification_queue_v16').select('*').eq('status','submitted').order('submitted_at',{ascending:true});
+    const result=await TF.state.supa.from('v_current_payment_verification_queue_v1').select('*').eq('status','submitted').order('submitted_at',{ascending:true});
     if(result.error) throw result.error;
     payments=result.data||[];
     for(const id of [...selectedPayments]) if(!payments.some(row=>row.payment_id===id&&row.status==='submitted')) selectedPayments.delete(id);
