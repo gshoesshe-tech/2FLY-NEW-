@@ -27,7 +27,8 @@
     <main class="page">
       <section class="kpi-grid packing-kpis packing-kpis-v2">
         <button class="kpi clickable" type="button" data-packing-stage-card="unlisted"><span>Not Listed</span><strong id="packingUnlistedCount">0</strong><small>Not yet written in notebook</small></button>
-        <button class="kpi clickable" type="button" data-packing-stage-card="needs"><span>Ready to Pack</span><strong id="packingNeedsCount">0</strong><small>Listed and ready for packing</small></button>
+        <button class="kpi clickable waiting-payment" type="button" data-packing-stage-card="waiting_payment"><span>Waiting Payment</span><strong id="packingWaitingPaymentCount">0</strong><small>Listed already, waiting verification</small></button>
+        <button class="kpi clickable" type="button" data-packing-stage-card="needs"><span>Ready to Pack</span><strong id="packingNeedsCount">0</strong><small>Paid, listed, ready for packing</small></button>
         <button class="kpi clickable" type="button" data-packing-stage-card="packing"><span>Packing</span><strong id="packingActiveCount">0</strong><small>Currently being packed</small></button>
         <button class="kpi clickable danger" type="button" data-packing-stage-card="hold"><span>Needs Attention</span><strong id="packingHoldCount">0</strong><small>On hold / needs review</small></button>
         <button class="kpi clickable" type="button" data-packing-stage-card="all"><span>Total in Queue</span><strong id="packingTotalCount">0</strong><small>All active packing work</small></button>
@@ -37,7 +38,7 @@
       <article class="card">
         <div class="card-body packing-filter-bar">
           <label>Search<input id="packingSearch" placeholder="Order number, customer, phone"></label>
-          <label>Queue<select id="packingStage"><option value="all">All Queues</option><option value="unlisted">Not Listed</option><option value="needs">Ready to Pack</option><option value="packing">Packing</option><option value="hold">Needs Attention</option></select></label>
+          <label>Queue<select id="packingStage"><option value="all">All Queues</option><option value="unlisted">Not Listed</option><option value="waiting_payment">Waiting Payment</option><option value="needs">Ready to Pack</option><option value="packing">Packing</option><option value="hold">Needs Attention</option></select></label>
           <label>Fulfillment<select id="packingFulfillment"><option value="all">All Methods</option><option value="jnt">J&amp;T</option><option value="lalamove">Lalamove</option><option value="walk_in">Walk-in / Pickup</option><option value="unselected">Not Selected</option></select></label>
           <label>Order date from<input id="packingDateStart" type="date"></label>
           <label>Order date to<input id="packingDateEnd" type="date"></label>

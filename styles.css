@@ -709,7 +709,7 @@ body[data-page="orders"] .order-filter-panel{grid-template-columns:repeat(5,minm
 .orders-clean-table td[data-label="Order"] .order-ops-badge{margin-right:4px}
 
 /* PACKING BOARD */
-.packing-kpis-v2{grid-template-columns:repeat(5,minmax(0,1fr))}
+.packing-kpis-v2{grid-template-columns:repeat(6,minmax(0,1fr))}
 .packing-board-card{overflow:hidden}
 .packing-board{display:grid;grid-template-columns:repeat(4,minmax(245px,1fr));gap:12px;padding:14px;overflow-x:auto}
 .packing-board-column{min-height:550px;border:1px solid #34465b;border-radius:13px;background:linear-gradient(180deg,rgba(26,36,49,.9),rgba(13,20,29,.95));overflow:hidden}
@@ -1206,4 +1206,44 @@ body[data-page="orders"] .order-filter-panel{grid-template-columns:repeat(5,minm
 @media(max-width:430px){
   .new-order-payment-summary{grid-template-columns:1fr}
   .new-order-payment-summary>div:last-child{grid-column:auto}
+}
+
+
+/* Unpaid orders may be listed before payment verification */
+.packing-board-column.waiting{
+  border-color:#7a6428;
+  background:linear-gradient(180deg,rgba(91,70,22,.34),rgba(37,29,12,.46));
+}
+.packing-board-column.waiting .packing-column-head>span{background:#8a6d23}
+.packing-waiting-payment{
+  display:grid;
+  gap:4px;
+  padding:11px;
+  border:1px solid #7a6428;
+  border-radius:8px;
+  background:#29210f;
+  color:#f4d47f;
+  text-align:center;
+}
+.packing-waiting-payment strong{font-size:11px}
+.packing-waiting-payment small{font-size:9px;color:#cbb97d;line-height:1.35}
+.workflow-status.waiting-payment{
+  background:#3a2f13;
+  border-color:#7a6428;
+  color:#f4d47f;
+}
+.workflow-primary.waiting-payment-action{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:44px;
+  background:#29210f;
+  border:1px solid #7a6428;
+  color:#f4d47f;
+  cursor:default;
+}
+.order-mini-action.notebook-action{
+  border-color:#2d7ee8;
+  color:#9dcbff;
+  background:#10243d;
 }

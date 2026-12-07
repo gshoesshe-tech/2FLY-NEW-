@@ -22,7 +22,10 @@
 
   function queueStage(order) {
     if (listing.get(order.id)?.on_hold) return 'hold';
-    return order.status === 'packing' ? 'packing' : listing.get(order.id)?.listed_at ? 'needs' : 'unlisted';
+    if (order.status === 'packing') return 'packing';
+    if (!listing.get(order.id)?.listed_at) return 'unlisted';
+    if (!isPaid(order) || !['confirmed','ready_to_pack'].includes(order.status)) return 'waiting_payment';
+    return 'needs';
   }
 
   function ageBase(order) {
@@ -85,10 +88,12 @@
   }
 
   function renderCounts() {
+    const waitingPayment = orders.filter((order) => queueStage(order) === 'waiting_payment').length;
     const needs = orders.filter((order) => queueStage(order) === 'needs').length;
     const active = orders.filter((order) => queueStage(order) === 'packing').length;
     const overdue = orders.filter(isOverdue).length;
     TF.$('packingUnlistedCount').textContent = orders.filter(order => queueStage(order) === 'unlisted').length.toLocaleString();
+    if (TF.$('packingWaitingPaymentCount')) TF.$('packingWaitingPaymentCount').textContent = waitingPayment.toLocaleString();
     TF.$('packingNeedsCount').textContent = needs.toLocaleString();
     TF.$('packingActiveCount').textContent = active.toLocaleString();
     TF.$('packingOverdueCount').textContent = overdue.toLocaleString();
@@ -103,6 +108,12 @@
     if (stage === 'hold') {
       return `<button class="packing-card-action hold-action" data-packing-action="releaseHold" data-id="${order.id}">⌑ Release Hold</button>
         <small class="packing-action-help">Release hold to return this order to the packing workflow.</small>`;
+    }
+    if (stage === 'waiting_payment') {
+      return `<div class="packing-waiting-payment">
+        <strong>Waiting Payment Verification</strong>
+        <small>Already listed in notebook. Start Packing will unlock automatically once payment is fully verified.</small>
+      </div>`;
     }
     if (stage === 'packing') {
       const owner = packingOwners.get(order.id);
@@ -153,19 +164,21 @@
     TF.$('packingResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'} in this view.`;
     const groups={
       unlisted:rows.filter(o=>queueStage(o)==='unlisted'),
+      waiting_payment:rows.filter(o=>queueStage(o)==='waiting_payment'),
       needs:rows.filter(o=>queueStage(o)==='needs'),
       packing:rows.filter(o=>queueStage(o)==='packing'),
       hold:rows.filter(o=>queueStage(o)==='hold')
     };
     const selectedStage=TF.$('packingStage').value;
     const columns={
-      unlisted:renderColumn('unlisted','Not Listed','Not yet written in the preparing notebook.',groups.unlisted,'neutral'),
-      needs:renderColumn('needs','Ready to Pack','Listed and ready for packing.',groups.needs,'ready'),
+      unlisted:renderColumn('unlisted','Not Listed','Can be listed even if payment is still pending.',groups.unlisted,'neutral'),
+      waiting_payment:renderColumn('waiting_payment','Waiting Payment','Already listed. Waiting for full payment verification before packing.',groups.waiting_payment,'waiting'),
+      needs:renderColumn('needs','Ready to Pack','Fully paid, listed, and ready for packing.',groups.needs,'ready'),
       packing:renderColumn('packing','Packing','Currently being packed. Mark packed when done.',groups.packing,'active'),
       hold:renderColumn('hold','Needs Attention','Orders on hold or needing review.',groups.hold,'danger')
     };
     TF.$('packingTable').innerHTML = selectedStage==='all'
-      ? columns.unlisted+columns.needs+columns.packing+columns.hold
+      ? columns.unlisted+columns.waiting_payment+columns.needs+columns.packing+columns.hold
       : (columns[selectedStage]||'');
   }
 
@@ -305,7 +318,7 @@
       const result = await TF.state.supa
         .from('v_daily_ops_orders_v16')
         .select('*')
-        .in('status', ['confirmed', 'ready_to_pack', 'packing'])
+        .in('status', ['draft', 'payment_review', 'confirmed', 'ready_to_pack', 'packing'])
         .order('order_date', { ascending: true })
         .range(from, from + pageSize - 1);
       if (result.error) throw result.error;
@@ -320,7 +333,8 @@
     const rows = await fetchAllQueueRows();
     orders = rows.filter((order) =>
       order.status === 'packing' ||
-      (['confirmed', 'ready_to_pack'].includes(order.status) && isPaid(order) && TF.num(order.shortage_quantity) <= 0)
+      ['draft','payment_review'].includes(order.status) ||
+      (['confirmed','ready_to_pack'].includes(order.status) && (!isPaid(order) || TF.num(order.shortage_quantity) <= 0))
     );
     const nextListing = new Map();
     for(let i=0;i<orders.length;i+=100){

@@ -792,7 +792,7 @@
     TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
     TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
     if (TF.$('ordersKpiTotal')) TF.$('ordersKpiTotal').textContent=counts.all.toLocaleString();
-    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)).length.toLocaleString();
+    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)&&['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0).length.toLocaleString();
     if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
     if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>order.status==='ready_to_ship').length.toLocaleString();
     if (TF.$('ordersKpiHold')) TF.$('ordersKpiHold').textContent=counts.hold.toLocaleString();
@@ -978,6 +978,9 @@
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
     if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
     if (order.status === 'ready_to_ship') return '<span class="workflow-status packed">Packed</span>';
+    if (isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status) || TF.num(order.pending_payment_count)>0 || !['confirmed','ready_to_pack'].includes(order.status))) {
+      return '<span class="workflow-status waiting-payment">Listed · Waiting Payment</span>';
+    }
     if (['confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order)) return '<span class="workflow-status ready">Ready to Pack</span>';
     if (['confirmed','ready_to_pack'].includes(order.status)) return '<span class="workflow-status confirmed">Confirmed</span>';
     return simpleStatusPill(order);
@@ -991,10 +994,13 @@
     const late = isLateInputOrder(order)
       ? `<button class="order-mini-action active-late" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`
       : `<button class="order-mini-action" data-action="markLateInput" data-id="${order.id}">△ Mark Late Input</button>`;
+    const notebook = !isListedForPacking(order) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
+      ? `<button class="order-mini-action notebook-action" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`
+      : '';
     const hold = isHeldOrder(order)
       ? ''
       : `<button class="order-mini-action" data-action="hold" data-id="${order.id}">Ⅱ Put On Hold</button>`;
-    return `<div class="order-mini-actions">${delayed}${late}${hold}</div>`;
+    return `<div class="order-mini-actions">${notebook}${delayed}${late}${hold}</div>`;
   }
 
   async function listFromOrders(order) {
@@ -1039,8 +1045,14 @@
     if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
     if (isHeldOrder(order)) return `<button class="workflow-primary hold-action" data-action="releaseHold" data-id="${order.id}">▶ Release Hold</button>`;
     if (simpleStatus(order)==='delivered') return '<span class="action-state completed">Completed</span>';
-    if (TF.num(order.pending_payment_count)>0) return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Review Payment</button>`;
-    if ((TF.can('create_orders')||TF.can('edit_orders')) && ['unpaid','partial'].includes(order.payment_status)) return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Submit Payment</button>`;
+    if (TF.num(order.pending_payment_count)>0) {
+      if (isListedForPacking(order)) return '<span class="workflow-primary waiting-payment-action">Waiting Payment Verification</span>';
+      return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Review Payment</button>`;
+    }
+    if ((TF.can('create_orders')||TF.can('edit_orders')) && ['unpaid','partial'].includes(order.payment_status)) {
+      if (isListedForPacking(order)) return '<span class="workflow-primary waiting-payment-action">Waiting Payment</span>';
+      return `<button class="workflow-primary" data-action="pay" data-id="${order.id}">Submit Payment</button>`;
+    }
 
     if (['confirmed','ready_to_pack'].includes(order.status)) {
       if (!hasFulfillment(order)) return `<button class="workflow-primary" data-action="view" data-id="${order.id}">Set Fulfillment</button>`;
