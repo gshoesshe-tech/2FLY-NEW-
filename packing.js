@@ -21,6 +21,7 @@
   }
 
   function queueStage(order) {
+    if (listing.get(order.id)?.on_hold) return 'hold';
     return order.status === 'packing' ? 'packing' : listing.get(order.id)?.listed_at ? 'needs' : 'unlisted';
   }
 
@@ -29,9 +30,7 @@
   }
 
   function isLateInput(order) {
-    const orderDate = TF.isoDate(order.order_date);
-    const enteredDate = TF.isoDate(order.created_at);
-    return Boolean(orderDate && enteredDate && enteredDate > orderDate);
+    return Boolean(listing.get(order.id)?.late_input);
   }
 
   function ageDays(order) {
@@ -93,41 +92,76 @@
     TF.$('packingNeedsCount').textContent = needs.toLocaleString();
     TF.$('packingActiveCount').textContent = active.toLocaleString();
     TF.$('packingOverdueCount').textContent = overdue.toLocaleString();
+    if (TF.$('packingHoldCount')) TF.$('packingHoldCount').textContent = orders.filter(order => queueStage(order) === 'hold').length.toLocaleString();
+    if (TF.$('packingTotalCount')) TF.$('packingTotalCount').textContent = orders.length.toLocaleString();
     const navBadge = document.querySelector('[data-packing-nav-count]');
     if (navBadge) navBadge.textContent = orders.length.toLocaleString();
   }
 
   function actionHtml(order) {
-    if (order.status === 'packing') {
-      const owner = packingOwners.get(order.id);
-      return `<div class="packing-action-stack">${owner ? `<span class="packing-owner">Packing by ${TF.esc(owner.name)}</span>` : ''}<button class="btn primary small" data-packing-action="packed" data-id="${order.id}">Mark Packed</button><a class="btn small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View</a></div>`;
+    const stage = queueStage(order);
+    if (stage === 'hold') {
+      return `<button class="packing-card-action hold-action" data-packing-action="releaseHold" data-id="${order.id}">⌑ Release Hold</button>
+        <small class="packing-action-help">Release hold to return this order to the packing workflow.</small>`;
     }
-    if (queueStage(order) === 'unlisted') {
-      return `<div class="packing-action-stack"><button class="btn primary small" data-packing-action="list" data-id="${order.id}">Already Listed in Notebook</button><a class="btn small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View</a></div>`;
+    if (stage === 'packing') {
+      const owner = packingOwners.get(order.id);
+      return `${owner ? `<span class="packing-owner">Packing by ${TF.esc(owner.name)}</span>` : ''}
+        <button class="packing-card-action" data-packing-action="packed" data-id="${order.id}">✓ Mark Packed</button>
+        <small class="packing-action-help">Click once the parcel is fully prepared, sealed, and labeled.</small>`;
+    }
+    if (stage === 'unlisted') {
+      return `<button class="packing-card-action" data-packing-action="list" data-id="${order.id}">▣ Listed in Notebook</button>
+        <small class="packing-action-help">Click once after writing this order in the preparing notebook.</small>`;
     }
     if (!hasFulfillment(order)) {
-      return `<div class="packing-action-stack"><a class="btn primary small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">Set Fulfillment</a><span class="muted">Required before packing starts</span></div>`;
+      return `<a class="packing-card-action link-primary" href="./orderpage.html?open=${encodeURIComponent(order.id)}">Set Fulfillment</a>
+        <small class="packing-action-help">Fulfillment is required before packing starts.</small>`;
     }
-    return `<div class="packing-action-stack"><button class="btn primary small" data-packing-action="start" data-id="${order.id}">Start Packing</button><a class="btn small" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View</a></div>`;
+    return `<button class="packing-card-action" data-packing-action="start" data-id="${order.id}">◇ Start Packing</button>
+      <small class="packing-action-help">Click to begin packing this order.</small>`;
+  }
+
+  function orderCard(order) {
+    const stage=queueStage(order);
+    return `<article class="packing-order-card ${isOverdue(order)?'is-overdue':''}">
+      <div class="packing-card-head">
+        <div><strong>${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small></div>
+        <span class="packing-method ${order.fulfillment_method||'unselected'}">${TF.esc(fulfillmentText(order))}</span>
+      </div>
+      <div class="packing-card-customer"><strong>♙ ${TF.esc(order.customer_name||'—')}</strong><span>⌕ ${TF.esc(order.phone||'')}</span></div>
+      <div class="packing-card-meta">
+        <strong>◇ ${TF.num(order.total_quantity).toLocaleString()} pcs</strong>
+        <span>${TF.esc(ageLabel(order))}</span>
+      </div>
+      ${isLateInput(order)?'<span class="packing-manual-flag">Late Input</span>':''}
+      <div class="packing-card-actions">${actionHtml(order)}</div>
+      <a class="packing-card-view" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View order details</a>
+    </article>`;
+  }
+
+  function renderColumn(stage,title,subtitle,rows,tone) {
+    return `<section class="packing-board-column ${tone}">
+      <header class="packing-column-head"><div><h4>${title}</h4><p>${subtitle}</p></div><span>${rows.length}</span></header>
+      <div class="packing-column-list">${rows.map(orderCard).join('') || '<div class="packing-column-empty">No orders here.</div>'}</div>
+    </section>`;
   }
 
   function render() {
     renderCounts();
     const rows = filteredRows();
     TF.$('packingResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'} in this view.`;
-    TF.$('packingTable').innerHTML = `<table class="packing-table"><thead><tr><th>Order</th><th>Customer</th><th>Fulfillment</th><th>Pieces</th><th>Stage</th><th>Age</th><th>Action</th></tr></thead><tbody>${rows.map((order) => {
-      const stage = queueStage(order);
-      const owner = packingOwners.get(order.id);
-      return `<tr class="${isOverdue(order) ? 'packing-row-overdue' : ''}">
-        <td data-label="Order"><strong>${TF.esc(order.order_number)}</strong><small>Order date: ${TF.formatDate(order.order_date)}</small></td>
-        <td data-label="Customer"><strong>${TF.esc(order.customer_name || '—')}</strong><small>${TF.esc(order.phone || '')}</small></td>
-        <td data-label="Fulfillment">${TF.esc(fulfillmentText(order))}</td>
-        <td data-label="Pieces"><strong>${TF.num(order.total_quantity).toLocaleString()}</strong></td>
-        <td data-label="Stage"><span class="packing-stage ${stage === 'packing' ? 'active' : 'needs'}">${stage === 'packing' ? 'PACKING' : stage === 'unlisted' ? 'NOT LISTED' : 'LISTED / NEEDS PACKING'}</span>${isLateInput(order) ? '<small class="packing-late-input">LATE INPUT · prioritize original order date</small>' : ''}${listing.get(order.id)?.listed_at ? `<small>Listed by ${TF.esc(listing.get(order.id).listed_name || 'Staff')} · ${TF.esc(TF.formatDateTime(listing.get(order.id).listed_at))}</small>` : ''}${owner && stage === 'packing' ? `<small>Packing by ${TF.esc(owner.name)}</small>` : ''}</td>
-        <td data-label="Age"><span class="packing-age ${ageTone(order)}">${TF.esc(ageLabel(order))}</span><small>${TF.formatDate(ageBase(order))}</small></td>
-        <td data-label="Action">${actionHtml(order)}</td>
-      </tr>`;
-    }).join('') || '<tr><td colspan="7" class="empty ok-empty">Packing queue is clear.</td></tr>'}</tbody></table>`;
+    const groups={
+      unlisted:rows.filter(o=>queueStage(o)==='unlisted'),
+      needs:rows.filter(o=>queueStage(o)==='needs'),
+      packing:rows.filter(o=>queueStage(o)==='packing'),
+      hold:rows.filter(o=>queueStage(o)==='hold')
+    };
+    TF.$('packingTable').innerHTML =
+      renderColumn('unlisted','Not Listed','Not yet written in the preparing notebook.',groups.unlisted,'neutral') +
+      renderColumn('needs','Ready to Pack','Listed and ready for packing.',groups.needs,'ready') +
+      renderColumn('packing','Packing','Currently being packed. Mark packed when done.',groups.packing,'active') +
+      renderColumn('hold','Needs Attention','Orders on hold or needing review.',groups.hold,'danger');
   }
 
   async function loadPackingOwners() {
@@ -245,6 +279,15 @@
       }
       if (button.dataset.packingAction === 'start') await startPacking(order, button);
       if (button.dataset.packingAction === 'packed') await markPacked(order, button);
+      if (button.dataset.packingAction === 'releaseHold') {
+        TF.setLoading(button,true,'Releasing…');
+        try {
+          const result=await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'release_hold'});
+          if(result.error) throw result.error;
+          TF.toast('Hold released');
+          await load();
+        } finally { TF.setLoading(button,false); }
+      }
     } catch (error) {
       TF.fail(error, 'Packing update failed');
     }
@@ -276,12 +319,11 @@
     );
     const nextListing = new Map();
     for(let i=0;i<orders.length;i+=100){
-      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason').in('order_id',orders.slice(i,i+100).map(o=>o.id));
+      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason,late_input,late_input_reason').in('order_id',orders.slice(i,i+100).map(o=>o.id));
       if(result.error) throw result.error;
       for(const row of result.data||[]) nextListing.set(row.order_id,row);
     }
     listing=nextListing;
-    orders = orders.filter((order) => !listing.get(order.id)?.on_hold);
     await loadPackingOwners();
     refreshAssignedOptions();
     render();
