@@ -25,19 +25,19 @@
       <div class="top-actions"><a class="btn" href="./orderpage.html">Orders</a><button id="refreshBtn" class="btn">Refresh</button></div>
     </header>
     <main class="page">
-      <div class="page-guide packing-queue-note"><strong>How to use this page:</strong> Work oldest orders first. After writing an order in the preparing notebook, click <strong>Already Listed in Notebook</strong>. Then click <strong>Start Packing</strong> before touching the order. When the parcel is completely prepared, click <strong>Mark Packed</strong>. J&amp;T orders then move automatically into Shipment Management.</div>
-
-      <section class="kpi-grid packing-kpis">
-        <button class="kpi danger clickable" type="button" data-packing-stage-card="unlisted"><span>Not Listed</span><strong id="packingUnlistedCount">0</strong><small>Not yet recorded in preparing notebook</small></button>
-        <button class="kpi clickable" type="button" data-packing-stage-card="needs"><span>Listed / Needs Packing</span><strong id="packingNeedsCount">0</strong><small>Notebook confirmed, waiting for packer</small></button>
-        <button class="kpi clickable" type="button" data-packing-stage-card="packing"><span>Packing in Progress</span><strong id="packingActiveCount">0</strong><small>Locked to the staff member packing it</small></button>
-        <button class="kpi danger clickable" type="button" data-packing-stage-card="all"><span>Overdue</span><strong id="packingOverdueCount">0</strong><small>3+ days from the actual order date</small></button>
+      <section class="kpi-grid packing-kpis packing-kpis-v2">
+        <button class="kpi clickable" type="button" data-packing-stage-card="unlisted"><span>Not Listed</span><strong id="packingUnlistedCount">0</strong><small>Not yet written in notebook</small></button>
+        <button class="kpi clickable" type="button" data-packing-stage-card="needs"><span>Ready to Pack</span><strong id="packingNeedsCount">0</strong><small>Listed and ready for packing</small></button>
+        <button class="kpi clickable" type="button" data-packing-stage-card="packing"><span>Packing</span><strong id="packingActiveCount">0</strong><small>Currently being packed</small></button>
+        <button class="kpi clickable danger" type="button" data-packing-stage-card="hold"><span>Needs Attention</span><strong id="packingHoldCount">0</strong><small>On hold / needs review</small></button>
+        <button class="kpi clickable" type="button" data-packing-stage-card="all"><span>Total in Queue</span><strong id="packingTotalCount">0</strong><small>All active packing work</small></button>
+        <span id="packingOverdueCount" class="hidden">0</span>
       </section>
 
       <article class="card">
         <div class="card-body packing-filter-bar">
           <label>Search<input id="packingSearch" placeholder="Order number, customer, phone"></label>
-          <label>Stage<select id="packingStage"><option value="all">All Packing Work</option><option value="unlisted">Not Listed</option><option value="needs">Listed / Needs Packing</option><option value="packing">Being Packed</option></select></label>
+          <label>Queue<select id="packingStage"><option value="all">All Queues</option><option value="unlisted">Not Listed</option><option value="needs">Ready to Pack</option><option value="packing">Packing</option><option value="hold">Needs Attention</option></select></label>
           <label>Fulfillment<select id="packingFulfillment"><option value="all">All Methods</option><option value="jnt">J&amp;T</option><option value="lalamove">Lalamove</option><option value="walk_in">Walk-in / Pickup</option><option value="unselected">Not Selected</option></select></label>
           <label>Order date from<input id="packingDateStart" type="date"></label>
           <label>Order date to<input id="packingDateEnd" type="date"></label>
@@ -47,9 +47,9 @@
         </div>
       </article>
 
-      <article class="card">
-        <div class="card-head"><div><h3>Current packing work</h3><p id="packingResultCount">Loading…</p></div></div>
-        <div class="table-wrap" id="packingTable"></div>
+      <article class="card packing-board-card">
+        <div class="card-head"><div><h3>Packing Workflow</h3><p id="packingResultCount">Loading…</p></div></div>
+        <div id="packingTable" class="packing-board"></div>
       </article>
     </main>
   </section>
