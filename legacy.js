@@ -7,18 +7,19 @@
   let visibleLimit=100;
   const selected=new Set();
   let busy=false;
+  let loading=false, loaded=false;
   const correctionStatuses=['shipped','delivered','cancelled'];
 
   const inactiveStatuses=new Set(['cancelled','refunded','delivered','shipped']);
 
-  async function fetchAll(table,sort='created_at',columns='*'){
+  async function fetchAll(table,sort='created_at',columns='*',filter=null){
     const all=[];
-    const size=1000;
+    const size=250;
     for(let from=0;from<50000;from+=size){
-      const result=await TF.state.supa.from(table).select(columns)
-        .order(sort,{ascending:false}).order(table==='v_legacy_status_latest_v1'?'order_id':'id',{ascending:false})
-        .range(from,from+size-1);
-      if(result.error) throw result.error;
+      let query=TF.state.supa.from(table).select(columns).order(sort,{ascending:false});
+      if(filter)query=query.eq(filter[0],filter[1]);
+      const result=await query.range(from,from+size-1);
+      if(result.error) throw new Error(table+': '+result.error.message);
       const rows=result.data||[];
       all.push(...rows);
       if(rows.length<size) break;
@@ -147,6 +148,7 @@
   }
 
   function render(){
+    if(!loaded)return;
     const rows=filtered();
     const shown=rows.slice(0,visibleLimit);
     const title=activeTab==='review'?'Legacy orders needing review':activeTab==='all'?'All legacy records':'Older orders carried into Current Ops';
@@ -178,7 +180,7 @@
   }
 
   async function changeScope(ids,scope){
-    if(!ids.length || busy) return;
+    if(!ids.length || busy || !loaded) return;
     if(scope==='current' && legacy.some(r=>ids.includes(r.id)&&r.correction?.corrected_status&&r.correction.original_status===r.original_status)) throw new Error('Undo historical corrections before carrying these orders over.');
     const returning=scope==='auto';
     const message=returning
@@ -198,28 +200,43 @@
   }
 
   async function load(){
-    const columns='id,order_number,order_date,created_at,customer_name,phone,total_quantity,status,payment_status,pending_payment_count,fulfillment_method,tracking_number';
-    const [legacyRows,carriedRows,corrections]=await Promise.all([
-      fetchAll('v_legacy_orders_v1','created_at',columns),
-      fetchAll('v_carried_over_orders_v1','created_at',columns),
-      fetchAll('v_legacy_status_latest_v1','id')
-    ]);
-    const map=new Map(corrections.map(c=>[c.order_id,c]));
-    legacy=legacyRows.map(row=>{
-      const correction=map.get(row.id);
-      return {...row,original_status:row.status,correction,status:correction?.corrected_status&&correction.original_status===row.status?correction.corrected_status:row.status};
-    });
-    carried=carriedRows;
-    for(const id of [...selected]){
-      const pool=activeTab==='carried'?carried:legacy;
-      if(!pool.some(row=>row.id===id)) selected.delete(id);
-    }
-    renderCounts();
-    render();
+    if(loading)return;
+    loading=true;loaded=false;selected.clear();renderBulk();
+    const counters=['legacyTotalCount','legacyReviewCount','legacyReadyShipCount','legacyCarryCount','legacyResultCount'];
+    counters.forEach(id=>TF.$(id).textContent='—');
+    TF.$('legacyList').textContent='Loading archived orders…';
+    try{
+      const columns='id,order_number,order_date,created_at,customer_name,phone,status,payment_status,fulfillment_method,tracking_number';
+      const [orderRows,scopeRows,itemRows,pendingRows,corrections]=await Promise.all([
+        fetchAll('orders','id',columns),
+        fetchAll('v_order_ops_scope_v1','order_id','order_id,ops_scope,scope_source,created_at,cutover_at'),
+        fetchAll('order_items','id','id,order_id,quantity'),
+        fetchAll('payments','id','id,order_id',['status','submitted']),
+        fetchAll('v_legacy_status_latest_v1','id')
+      ]);
+      const scope=new Map(scopeRows.map(r=>[r.order_id,r]));
+      if(orderRows.some(r=>!scope.has(r.id)))throw new Error('Order scope coverage incomplete. Refresh to retry.');
+      const quantities=new Map(), pending=new Map(), map=new Map(corrections.map(c=>[c.order_id,c]));
+      itemRows.forEach(r=>quantities.set(r.order_id,(quantities.get(r.order_id)||0)+TF.num(r.quantity)));
+      pendingRows.forEach(r=>pending.set(r.order_id,(pending.get(r.order_id)||0)+1));
+      const rows=orderRows.map(row=>({...row,total_quantity:quantities.get(row.id)||0,pending_payment_count:pending.get(row.id)||0}));
+      legacy=rows.filter(r=>scope.get(r.id).ops_scope==='legacy').map(row=>{
+        const correction=map.get(row.id);
+        return {...row,original_status:row.status,correction,status:correction?.corrected_status&&correction.original_status===row.status?correction.corrected_status:row.status};
+      });
+      carried=rows.filter(r=>{
+        const sc=scope.get(r.id);
+        return sc.ops_scope==='current'&&sc.scope_source==='manual'&&new Date(sc.created_at)<new Date(sc.cutover_at);
+      });
+      loaded=true;renderCounts();render();
+    }catch(error){
+      TF.$('legacyList').textContent='Archive could not load. Click Refresh to retry. No records were changed.';
+      throw error;
+    }finally{loading=false;}
   }
 
   async function correct(ids,status){
-    if(busy||activeTab==='carried'||!ids.length)return;
+    if(busy||!loaded||activeTab==='carried'||!ids.length)return;
     if(ids.length>100)throw new Error('Select at most 100 orders per update.');
     const rows=ids.map(id=>legacy.find(r=>r.id===id));
     if(rows.some(r=>!r))throw new Error('Refresh the archive first.');
