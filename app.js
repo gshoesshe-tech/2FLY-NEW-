@@ -5,6 +5,13 @@
   const has = (id) => Boolean(TF.$(id));
   const isEntryPage = () => has('orderEntry');
   const isListPage = () => has('ordersTable');
+  const newOperation = new URLSearchParams(location.search).get('scope')==='new';
+  const orderListUrl = newOperation ? './orderpage.html?scope=new' : './orderpage.html';
+  const isOldOrder = order => order?.ops_scope==='legacy';
+  let ordersLoaded=false;
+  let orderLoadVersion=0;
+  const orderPageSize=50;
+  let orderPage=0, lastFilterKey='', visibleOrders=[];
   let parsedItems = [];
   let orders = [];
   let activeOrder = null;
@@ -796,7 +803,7 @@
     if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
     if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>order.status==='ready_to_ship').length.toLocaleString();
     if (TF.$('ordersKpiHold')) TF.$('ordersKpiHold').textContent=counts.hold.toLocaleString();
-    document.querySelectorAll('.order-workflow-tab').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
+    document.querySelectorAll('[data-order-workflow]').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
   }
 
 
@@ -957,7 +964,7 @@
       if (isLateInputOrder(order)) actions.push(`<button type="button" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`);
       else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="markLateInput" data-id="${order.id}">Mark Late Input</button>`);
     }
-    if (TF.can('edit_orders') && ['confirmed', 'ready_to_pack'].includes(order.status) && hasFulfillment(order) && ['paid', 'overpaid'].includes(order.payment_status) && TF.num(order.shortage_quantity) <= 0) actions.push(`<a href="./packing.html">Open Packing Queue</a>`);
+    if (!isOldOrder(order) && TF.can('edit_orders') && ['confirmed', 'ready_to_pack'].includes(order.status) && hasFulfillment(order) && ['paid', 'overpaid'].includes(order.payment_status) && TF.num(order.shortage_quantity) <= 0) actions.push(`<a href="./packing.html">Open Packing Queue</a>`);
     if (TF.can('update_tracking') && simpleStatus(order) === 'processing') {
       if (isJnt(order) && !order.tracking_number) actions.push(`<button type="button" data-action="openTracking" data-id="${order.id}">Add J&T Tracking</button>`);
       else actions.push(`<button type="button" data-action="complete" data-id="${order.id}">Mark Delivered</button>`);
@@ -975,6 +982,7 @@
   }
 
   function workflowStatusPill(order) {
+    if (isOldOrder(order)) return simpleStatusPill(order);
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
     if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
     if (order.status === 'ready_to_ship') return '<span class="workflow-status packed">Packed</span>';
@@ -994,7 +1002,7 @@
     const late = isLateInputOrder(order)
       ? `<button class="order-mini-action active-late" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`
       : `<button class="order-mini-action" data-action="markLateInput" data-id="${order.id}">△ Mark Late Input</button>`;
-    const notebook = !isListedForPacking(order) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
+    const notebook = !isOldOrder(order) && !isListedForPacking(order) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
       ? `<button class="order-mini-action notebook-action" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`
       : '';
     const hold = isHeldOrder(order)
@@ -1042,6 +1050,10 @@
   }
 
   function primaryOrderAction(order) {
+    if (isOldOrder(order)) {
+      if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
+      return `<button class="workflow-primary" data-action="view" data-id="${order.id}">${TF.can('update_tracking')?'Update Status':'View Order'}</button>`;
+    }
     if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
     if (isHeldOrder(order)) return `<button class="workflow-primary hold-action" data-action="releaseHold" data-id="${order.id}">▶ Release Hold</button>`;
     if (simpleStatus(order)==='delivered') return '<span class="action-state completed">Completed</span>';
@@ -1128,11 +1140,17 @@
   }
 
   function renderOrders() {
-    if (!isListPage()) return;
+    if (!isListPage() || !ordersLoaded) return;
     refreshWorkflowTabs();
-    const rows = filterRows();
+    const matches = filterRows();
+    const filterKey=JSON.stringify([orderWorkflowTab,...['orderSearch','orderDateBasis','orderDatePreset','orderFilter','orderPaymentFilter','orderFulfillmentFilter','orderSort','orderStartDate','orderEndDate'].map(id=>TF.$(id)?.value)]);
+    if(filterKey!==lastFilterKey){orderPage=0;lastFilterKey=filterKey;}
+    const pageCount=Math.max(1,Math.ceil(matches.length/orderPageSize));
+    orderPage=Math.min(orderPage,pageCount-1);
+    const rows=matches.slice(orderPage*orderPageSize,(orderPage+1)*orderPageSize);
+    visibleOrders=rows;
     [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id)) selectedOrderIds.delete(id); });
-    TF.$('orderResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'}`;
+    TF.$('orderResultCount').textContent = `${matches.length.toLocaleString()} order${matches.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
     TF.$('ordersTable').innerHTML = `
       <div class="mobile-order-list">
@@ -1165,15 +1183,17 @@
             <td data-label="Action">${orderActions(order)}</td>
           </tr>`;
         }).join('') || '<tr><td colspan="11" class="empty">No orders found.</td></tr>'}</tbody>
-      </table>`;
+      </table>
+      <div class="card-body" style="display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap"><button class="btn" type="button" data-order-page="prev" ${orderPage===0?'disabled':''}>Previous</button><span class="muted">${matches.length?orderPage*orderPageSize+1:0}–${Math.min((orderPage+1)*orderPageSize,matches.length)} of ${matches.length.toLocaleString()} · Page ${orderPage+1} / ${pageCount}</span><button class="btn" type="button" data-order-page="next" ${orderPage+1>=pageCount?'disabled':''}>Next</button></div>`;
     updateBulkBar();
   }
 
   async function fetchAllRows(table, columns, options = {}) {
-    const pageSize = 1000;
+    const pageSize = 500;
     const rows = [];
     for (let from = 0; from < 200000; from += pageSize) {
       let query = TF.state.supa.from(table).select(columns);
+      if (options.ids) query=query.in('order_id',options.ids);
       if (options.eq) {
         for (const [column, value] of Object.entries(options.eq)) query = query.eq(column, value);
       }
@@ -1181,12 +1201,25 @@
         for (const rule of options.order) query = query.order(rule.column, { ascending: rule.ascending });
       }
       const result = await query.range(from, from + pageSize - 1);
-      if (result.error) throw result.error;
+      if (result.error) throw new Error(table+': '+result.error.message);
       const page = result.data || [];
       rows.push(...page);
       if (page.length < pageSize) break;
     }
     return rows;
+  }
+
+  async function fetchOrderScope(editId) {
+    const rows=[];
+    const size=500;
+    for(let offset=0;offset<200000;offset+=size){
+      const result=await TF.state.supa.rpc('list_orders_split_v1',{p_scope:newOperation?'current':'legacy',p_offset:offset,p_limit:size,p_order_id:editId||null});
+      if(result.error)throw new Error('Orders: '+result.error.message);
+      const page=result.data||[];
+      rows.push(...page);
+      if(page.length<size||editId)return rows;
+    }
+    throw new Error('Orders exceed the supported load limit.');
   }
 
   async function loadOrders() {
@@ -1195,31 +1228,41 @@
     const openId = params.get('open');
     const needsData = isListPage() || Boolean(editId) || Boolean(openId) || has('orderDialog');
     if (!needsData) return;
-    const [orderRows, paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
-      fetchAllRows('v_daily_ops_orders_v16', '*', {
-        order: [
-          { column: 'order_date', ascending: false },
-          { column: 'created_at', ascending: false }
-        ]
-      }),
-      fetchAllRows('payments', 'order_id,payment_date,status', {
+    const version=++orderLoadVersion;
+    if(isListPage()) {ordersLoaded=false;TF.$('ordersDataCoverage').textContent='Loading orders…';TF.$('ordersTable').textContent='Loading orders…';}
+    try {
+    if(openId && isListPage()) {
+      const lookup=await TF.state.supa.from('v_order_ops_scope_v1').select('ops_scope').eq('order_id',openId).maybeSingle();
+      if(lookup.error)throw lookup.error;
+      if(!lookup.data)throw new Error('Order not found');
+      const correctScope=lookup.data.ops_scope==='current';
+      if(correctScope!==newOperation){ if(correctScope)params.set('scope','new');else params.delete('scope');location.replace('./orderpage.html?'+params.toString());return; }
+    }
+    const orderRows=await fetchOrderScope(editId);
+    if(version!==orderLoadVersion)return;
+    const relatedIds=(newOperation||editId)&&orderRows.length<=100?orderRows.map(r=>r.id):null;
+    const related=(table,columns,options)=>relatedIds?.length===0?Promise.resolve([]):fetchAllRows(table,columns,{...options,ids:relatedIds});
+    const [paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
+      related('payments', 'order_id,payment_date,status', {
         eq: { status: 'verified' },
-        order: [{ column: 'payment_date', ascending: true }]
+        order: [{ column: 'payment_date', ascending: true },{column:'id',ascending:true}]
       }),
-      fetchAllRows('order_items', 'order_id,category_id,product_name,sku,quantity', {
+      related('order_items', 'order_id,category_id,product_name,sku,quantity', {
         order: [
           { column: 'order_id', ascending: true },
-          { column: 'line_number', ascending: true }
+          { column: 'line_number', ascending: true },{column:'id',ascending:true}
         ]
       }),
-      fetchAllRows('fulfillment_order_state_v2', '*', {
-        order: [{ column: 'updated_at', ascending: false }]
+      related('fulfillment_order_state_v2', '*', {
+        order: [{ column: 'order_id', ascending: true }]
       }),
-      fetchAllRows('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
-        order: [{ column: 'parcel_number', ascending: true }]
+      related('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
+        order: [{ column: 'parcel_number', ascending: true },{column:'id',ascending:true}]
       })
     ]);
+    if(version!==orderLoadVersion)return;
     orders = orderRows;
+    ordersLoaded=true;
     fulfillmentStateByOrder = new Map(fulfillmentRows.map((row) => [row.order_id,row]));
     fulfillmentShipmentsByOrder = new Map();
     shipmentRows.forEach((row)=>{
@@ -1255,9 +1298,10 @@
     }
     const focus = params.get('focus');
     if (openId && has('orderDialog')) {
-      history.replaceState({}, '', './orderpage.html');
+      history.replaceState({}, '', orderListUrl);
       await openOrder(openId, focus === 'payment', focus === 'tracking');
     }
+    } catch(error){if(version===orderLoadVersion&&isListPage()){ordersLoaded=false;TF.$('ordersTable').textContent='Could not load orders. Click Refresh to retry.';TF.$('ordersDataCoverage').textContent='Orders unavailable';}throw error;}
   }
 
   function itemText(items) {
@@ -1447,6 +1491,7 @@ Thank you for ordering!`
     await renderPaymentSubmissions(paymentsResult.data || []);
     renderPaymentBatch(paymentsResult.data || [], balance);
     TF.$('operationStatus').value = simpleStatus(order);
+    for(const option of TF.$('operationStatus').options){option.disabled=!isOldOrder(order)&&option.value!==simpleStatus(order)&&!(option.value==='delivered'&&order.status==='shipped');}
     TF.$('operationMethod').value = order.fulfillment_method || 'unselected';
     TF.$('operationTracking').value = isJnt(order) ? (order.tracking_number || '') : '';
     updateOperationTrackingRule();
@@ -1562,6 +1607,7 @@ Thank you for ordering!`
     try {
       const method = TF.$('operationMethod').value;
       const desired = TF.$('operationStatus').value;
+      if(!isOldOrder(activeOrder)&&desired!==simpleStatus(activeOrder)&&!(desired==='delivered'&&activeOrder.status==='shipped'))throw new Error('Use the new packing and shipment workflow for this order.');
       const tracking = isJnt(method) ? TF.$('operationTracking').value.trim() : '';
       if (['processing', 'delivered'].includes(desired) && !hasFulfillment(method)) throw new Error('Select J&T, Lalamove, or Walk-in / Pickup first.');
       if (desired === 'processing' && (!['paid', 'overpaid'].includes(activeOrder.payment_status) || TF.num(activeOrder.pending_payment_count) > 0)) throw new Error('Verify the full payment before starting processing.');
@@ -1580,7 +1626,7 @@ Thank you for ordering!`
       };
 
       if (desired === 'delivered') {
-        if (activeOrder.status !== 'shipped') {
+        if (activeOrder.status !== 'shipped' && activeOrder.status !== 'delivered') {
           const shippedResult = await TF.state.supa.rpc('update_order_operations_v14', {
             ...common,
             p_status: 'shipped',
@@ -1598,7 +1644,7 @@ Thank you for ordering!`
         if (deliveredResult.error) throw deliveredResult.error;
       } else {
         let targetStatus = activeOrder.status;
-        if (desired === 'processing') targetStatus = ['packing', 'ready_to_ship', 'shipped'].includes(activeOrder.status) ? activeOrder.status : 'packing';
+        if (desired === 'processing' && isOldOrder(activeOrder)) targetStatus = ['packing', 'ready_to_ship', 'shipped'].includes(activeOrder.status) ? activeOrder.status : 'packing';
         if (desired === 'pending' && simpleStatus(activeOrder) !== 'pending') targetStatus = ['paid', 'overpaid'].includes(activeOrder.payment_status) ? 'ready_to_pack' : 'draft';
         const result = await TF.state.supa.rpc('update_order_operations_v14', {
           ...common,
@@ -1620,7 +1666,7 @@ Thank you for ordering!`
     }
   }
 
-  async function quickStatus(order, status, quiet = false) {
+  async function quickStatus(order, status, quiet = false, reload = true) {
     const result = await TF.state.supa.rpc('update_order_operations_v14', {
       p_order_id: order.id,
       p_status: status,
@@ -1634,7 +1680,7 @@ Thank you for ordering!`
     });
     if (result.error) throw result.error;
     if (!quiet) TF.toast(`Order marked ${simpleStatusLabel(simpleStatusFromRaw(status))}`);
-    await loadOrders();
+    if(reload)await loadOrders();
   }
 
   async function completeOrder(order) {
@@ -1698,8 +1744,10 @@ Thank you for ordering!`
   }
 
   async function tableAction(event) {
+    const pager=event.target.closest('[data-order-page]');
+    if(pager){orderPage=Math.max(0,orderPage+(pager.dataset.orderPage==='next'?1:-1));renderOrders();return;}
     if (event.target.id === 'selectAllOrders') {
-      const rows = filterRows();
+      const rows = visibleOrders;
       if (event.target.checked) rows.forEach((order) => selectedOrderIds.add(order.id));
       else rows.forEach((order) => selectedOrderIds.delete(order.id));
       renderOrders();
@@ -1799,11 +1847,11 @@ Thank you for ordering!`
             if (TF.num(order.shortage_quantity) > 0) throw new Error('stock is short');
             await quickStatus(order, 'packing');
           } else if (action === 'delivered') {
-            if (simpleStatus(order) !== 'processing') throw new Error('start processing first');
+            if (!isOldOrder(order) && order.status!=='shipped' && !(order.status==='ready_to_ship'&&!isJnt(order))) throw new Error('complete the shipment workflow first');
             if (isJnt(order) && !order.tracking_number) throw new Error('J&T tracking is missing');
-            if (order.status !== 'shipped') await quickStatus(order, 'shipped', true);
-            order = orders.find((row) => row.id === order.id) || order;
-            await quickStatus(order, 'delivered');
+            if (order.status==='delivered')continue;
+            if (order.status !== 'shipped') await quickStatus(order, 'shipped', true, false);
+            await quickStatus(order, 'delivered',true,false);
           } else if (action === 'set_courier') {
             const method = TF.$('bulkCourier').value;
             const result = await TF.state.supa.rpc('update_order_operations_v14', {
@@ -1861,6 +1909,14 @@ Thank you for ordering!`
 
   TF.ready.then(async () => {
     fillBase();
+    if(isListPage()){
+      document.querySelector('.topbar h2').textContent=newOperation?'Orders New Operation':'Orders';
+      document.title=(newOperation?'Orders New Operation':'Orders')+' | 2FLY Daily Ops';
+      document.querySelector('.page-guide').textContent=newOperation?'New orders encoded starting Dec 8, 2026. Follow the new packing and shipment workflow.':'Old orders encoded before Dec 8, 2026. Continue your original manual workflow here.';
+      document.querySelector('.orders-workflow-kpis')?.classList.toggle('hidden',!newOperation);
+      document.querySelector('.topbar a[href="./packing.html"]')?.classList.toggle('hidden',!newOperation);
+      document.querySelectorAll('[data-order-scope]').forEach(a=>a.classList.toggle('active',a.dataset.orderScope===(newOperation?'new':'old')));
+    }
     if (isEntryPage()) {
       renderItems();
       updateConditions();
@@ -1889,7 +1945,8 @@ Thank you for ordering!`
     if (isListPage()) {
       renderSavedFilters();
       applyQueryFilter();
-      TF.$('orderSearch').addEventListener('input', renderOrders);
+      let searchTimer;
+      TF.$('orderSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(renderOrders,120);});
       ['orderDateBasis', 'orderFilter', 'orderPaymentFilter', 'orderFulfillmentFilter', 'orderSort', 'orderStartDate', 'orderEndDate'].forEach((id) => TF.$(id).addEventListener('change', renderOrders));
       TF.$('orderDatePreset').addEventListener('change', () => { updateOrderDateControls(); renderOrders(); });
       TF.$('clearOrderFilters').addEventListener('click', clearOrderFilters);
@@ -1904,7 +1961,7 @@ Thank you for ordering!`
       TF.$('applyBulkOrderAction').addEventListener('click', () => applyBulkAction().catch((error) => TF.fail(error, 'Bulk update failed')));
       TF.$('clearBulkSelection').addEventListener('click', () => { selectedOrderIds.clear(); renderOrders(); });
       TF.$('ordersTable').addEventListener('click', tableAction);
-      document.querySelectorAll('.order-workflow-tab').forEach((button) => button.addEventListener('click', () => {
+      document.querySelectorAll('[data-order-workflow]').forEach((button) => button.addEventListener('click', () => {
         orderWorkflowTab = button.dataset.orderWorkflow || 'all';
         if (orderWorkflowTab === 'delayed' || orderWorkflowTab === 'late') TF.$('orderSort').value = 'oldest_order';
         selectedOrderIds.clear();

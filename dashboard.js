@@ -2,6 +2,9 @@
   'use strict';
   const TF = window.TwoFly;
   let orders = [];
+  let currentIds = new Set();
+  let operationalOrders = [];
+  let financeReady = false, opsReady = false, loading = false;
   let payments = [];
   let allocations = [];
   let items = [];
@@ -163,8 +166,7 @@
     TF.$('statusBreakdown').innerHTML = groups.map(([key, label]) => {
       const count = selection.selectedOrders.filter((order) => statusGroup(order) === key).length;
       const percent = Math.round((count / total) * 100);
-      const params = new URLSearchParams({ filter: key, basis: selection.basis, preset: 'custom', start: selection.start || '', end: selection.end || '' });
-      return `<a class="status-break-row" href="./orderpage.html?${params.toString()}"><div><strong>${label}</strong><span>${count.toLocaleString()}</span></div><div class="progress"><i style="width:${percent}%"></i></div></a>`;
+      return `<div class="status-break-row"><div><strong>${label}</strong><span>${count.toLocaleString()}</span></div><div class="progress"><i style="width:${percent}%"></i></div></div>`;
     }).join('');
   }
 
@@ -209,8 +211,9 @@
     if(!select) return;
     const current=select.value||'all';
     const names=new Set();
-    fulfillmentEvents.forEach(row=>{if(row.actor_name)names.add(row.actor_name);});
-    orderActivity.forEach(row=>{const name=row.full_name||row.email;if(name)names.add(name);});
+    
+    fulfillmentEvents.forEach(row=>{if(currentIds.has(row.order_id)&&row.actor_name)names.add(row.actor_name);});
+    orderActivity.forEach(row=>{const name=row.full_name||row.email;if(currentIds.has(row.order_id)&&name)names.add(name);});
     select.innerHTML='<option value="all">All Staff</option>'+[...names].sort().map(name=>`<option value="${TF.esc(name)}">${TF.esc(name)}</option>`).join('');
     if(current==='all'||names.has(current))select.value=current;
   }
@@ -294,7 +297,8 @@
       return byStaff.get(key);
     };
 
-    fulfillmentEvents.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+    const selectedOrderIds=new Set(selection.selectedOrders.map(order=>order.id));
+    fulfillmentEvents.filter(row=>selectedOrderIds.has(row.order_id)&&fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
       const name=row.actor_name||'System';
       if(staffFilter!=='all'&&name!==staffFilter)return;
       const s=ensure(name);
@@ -306,7 +310,7 @@
       s.total++;
     });
 
-    orderActivity.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+    orderActivity.filter(row=>selectedOrderIds.has(row.order_id)&&fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
       const name=row.full_name||row.email||'System';
       if(staffFilter!=='all'&&name!==staffFilter)return;
       const s=ensure(name);
@@ -347,13 +351,21 @@
     const rangeText = selection.start || selection.end ? `${TF.formatDate(selection.start)} to ${TF.formatDate(selection.end)}` : 'All dates';
     TF.$('dashboardBasisNote').textContent = `Based on ${basisLabels[selection.basis]} • ${rangeText}`;
     TF.$('salesByDayNote').textContent = `Grouped by ${basisLabels[selection.basis]}.`;
-    renderKpis(selection);
-    renderSalesByDay(selection);
-    renderStatus(selection);
-    renderAccounts(selection);
-    renderCategories(selection);
-    renderFulfillment(selection);
-    renderDataCoverage();
+    if (financeReady) {
+      renderKpis(selection);
+      renderSalesByDay(selection);
+      renderStatus(selection);
+      renderAccounts(selection);
+      renderCategories(selection);
+      renderDataCoverage();
+    }
+    if (opsReady) {
+      const selectedOrders = selection.basis === 'payment'
+        ? (financeReady ? selection.selectedOrders.filter(o=>currentIds.has(o.id)) : [])
+        : filteredByStatus(operationalOrders.filter(o=>TF.dateInRange(orderDateForBasis(o,selection.basis),selection.start,selection.end)));
+      if (selection.basis !== 'payment' || financeReady) renderFulfillment({...selection,selectedOrders});
+      else markUnavailable('ops','Payment-date view requires financial data. Refresh to retry.');
+    }
   }
 
   async function fetchAll(table, columns, orderBy = []) {
@@ -363,7 +375,7 @@
       let query = TF.state.supa.from(table).select(columns);
       for (const rule of orderBy) query = query.order(rule.column, { ascending: rule.ascending });
       const result = await query.range(from, from + pageSize - 1);
-      if (result.error) throw result.error;
+      if (result.error) throw new Error(table+': '+result.error.message);
       const page = result.data || [];
       all.push(...page);
       if (page.length < pageSize) break;
@@ -371,39 +383,78 @@
     return all;
   }
 
-  async function load() {
-    const [orderRows, paymentRows, allocationRows, itemRows, stateRows, shipmentRows, eventRows, activityRows] = await Promise.all([
-      fetchAll('v_daily_ops_orders_v16', '*', [
-        { column: 'order_date', ascending: false },
-        { column: 'created_at', ascending: false }
-      ]),
-      fetchAll('payments', 'id,order_id,payment_date,amount,status,cash_account_id,cash_accounts(name)', [
-        { column: 'payment_date', ascending: false },
-        { column: 'id', ascending: false }
-      ]),
-      fetchAll('payment_allocations', 'payment_id,order_id,allocation_type,amount', [
-        { column: 'payment_id', ascending: true },
-        { column: 'order_id', ascending: true }
-      ]),
-      fetchAll('order_items', 'order_id,category_id,quantity,line_total,line_number', [
-        { column: 'order_id', ascending: true },
-        { column: 'line_number', ascending: true }
-      ]),
-      fetchAll('fulfillment_order_state_v2', '*', [{column:'updated_at',ascending:false}]),
-      fetchAll('v_fulfillment_shipments_v2', '*', [{column:'created_at',ascending:false}]),
-      fetchAll('fulfillment_events_v2', '*', [{column:'created_at',ascending:false}]),
-      fetchAll('v_order_activity_v14', 'order_id,new_status,created_at,full_name,email', [{column:'created_at',ascending:false}])
+  const orderColumns = 'id,order_date,created_at,shipped_at,delivered_at,status,total_due,shipping_fee_due';
+  const orderSort = [{column:'id',ascending:true}];
+  async function fetchScoped(table, columns, ids, sort, key='order_id') {
+    const rows=[];
+    for(let i=0;i<ids.length;i+=100) {
+      const batch=ids.slice(i,i+100);
+      for(let offset=0;;offset+=1000) {
+        let q=TF.state.supa.from(table).select(columns).in(key,batch);
+        for(const rule of sort) q=q.order(rule.column,{ascending:rule.ascending});
+        const result=await q.range(offset,offset+999);
+        if(result.error) throw new Error(table+': '+result.error.message);
+        const page=result.data||[];
+        rows.push(...page);
+        if(page.length<1000)break;
+      }
+    }
+    return rows;
+  }
+  function markUnavailable(group,message) {
+    const prefix=group==='finance'?'kpi':'ops';
+    document.querySelectorAll('strong[id^="'+prefix+'"]').forEach(el=>el.textContent='—');
+    const ids=group==='finance'?['salesByDayTable','statusBreakdown','paymentsByAccount','categoryBreakdown']:['fulfillmentStaffTable','fulfillmentBottlenecks'];
+    ids.forEach(id=>{const el=TF.$(id);if(el)el.textContent=message;});
+    const notice=TF.$(group==='finance'?'dashboardDataCoverage':'dashboardOpsCoverage');
+    if(notice)notice.textContent=message;
+  }
+  async function loadFinance() {
+    const [orderRows,paymentRows,allocationRows,itemRows]=await Promise.all([
+      fetchAll('orders',orderColumns,orderSort),
+      fetchAll('payments','id,order_id,payment_date,amount,status,cash_account_id,cash_accounts(name)',orderSort),
+      fetchAll('payment_allocations','payment_id,order_id,allocation_type,amount',[{column:'payment_id',ascending:true},{column:'order_id',ascending:true}]),
+      fetchAll('order_items','order_id,category_id,quantity,line_total,line_number',[{column:'order_id',ascending:true},{column:'line_number',ascending:true},{column:'id',ascending:true}])
     ]);
-    orders = orderRows;
-    payments = paymentRows;
-    allocations = allocationRows;
-    items = itemRows;
-    fulfillmentStates = stateRows;
-    fulfillmentShipments = shipmentRows;
-    fulfillmentEvents = eventRows;
-    orderActivity = activityRows;
+    const quantities=new Map();
+    itemRows.forEach(row=>quantities.set(row.order_id,(quantities.get(row.order_id)||0)+TF.num(row.quantity)));
+    orders=orderRows.map(o=>({...o,total_quantity:quantities.get(o.id)||0}));
+    payments=paymentRows;allocations=allocationRows;items=itemRows;
+    financeReady=true;
+  }
+  async function loadOps() {
+    const scope=await fetchAll('v_order_ops_scope_v1','order_id,ops_scope',[{column:'order_id',ascending:true}]);
+    const ids=scope.filter(row=>row.ops_scope==='current').map(row=>row.order_id);
+    const [orderRows,stateRows,shipmentRows,eventRows,activityRows]=await Promise.all([
+      fetchScoped('orders',orderColumns,ids,orderSort,'id'),
+      fetchScoped('fulfillment_order_state_v2','order_id,listed_at,on_hold,invoice_sent_at',ids,[{column:'order_id',ascending:true}]),
+      fetchScoped('fulfillment_shipments_v2','id,order_id,status,historical_import,created_at,shipped_at',ids,orderSort),
+      fetchScoped('fulfillment_events_v2','id,order_id,actor_name,action,created_at',ids,orderSort),
+      fetchScoped('v_order_activity_v14','id,order_id,new_status,created_at,full_name,email',ids,orderSort)
+    ]);
+    currentIds=new Set(ids);
+    operationalOrders=orderRows;
+    const orderMap=new Map(orderRows.map(row=>[row.id,row]));
+    const stateMap=new Map(stateRows.map(row=>[row.order_id,row]));
+    fulfillmentStates=stateRows;
+    fulfillmentShipments=shipmentRows.map(row=>({...row,order_status:orderMap.get(row.order_id)?.status,invoice_sent_at:stateMap.get(row.order_id)?.invoice_sent_at}));
+    fulfillmentEvents=eventRows;orderActivity=activityRows;
+    opsReady=true;
     refreshStaffFilter();
-    render();
+    const notice=TF.$('dashboardOpsCoverage');
+    if(notice)notice.textContent='Current Ops: '+ids.length.toLocaleString()+' orders loaded.';
+  }
+  async function load() {
+    if(loading)return;
+    loading=true;financeReady=false;opsReady=false;
+    markUnavailable('finance','Loading historical business performance…');
+    markUnavailable('ops','Loading Current Ops…');
+    try {
+      await Promise.allSettled([
+        loadFinance().then(render).catch(error=>{financeReady=false;markUnavailable('finance','Financial data unavailable. Click Refresh to retry.');TF.fail(error,'Financial dashboard failed');}),
+        loadOps().then(render).catch(error=>{opsReady=false;markUnavailable('ops','Current Ops unavailable. Click Refresh to retry.');TF.fail(error,'Operations dashboard failed');})
+      ]);
+    } finally {loading=false;}
   }
 
   TF.ready.then(async () => {

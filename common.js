@@ -213,7 +213,8 @@
       ['product-sales', './product-sales.html', 'Product Sales', can('view_daily_summary') || isManagement()],
       ['new-order', './new-order.html', 'New Order', can('create_orders')],
       ['ai-orders', './ai-orders.html', 'AI Order Intake', can('create_orders')],
-      ['orders', './orderpage.html', 'Orders', can('create_orders') || can('edit_orders') || can('confirm_payments')],
+      ['orders', './orderpage.html', 'Orders', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
+      ['orders-new', './orderpage.html?scope=new', 'Orders New Operation', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
       ['payments', './payments.html', 'Payment Verification', can('confirm_payments') || isManagement()],
       ['packing', './packing.html', 'Packing Queue <span class="nav-count" data-packing-nav-count>0</span>', can('edit_orders') || isManagement()],
       ['waybill', './waybill.html', 'Shipment Management', can('update_tracking') || can('edit_orders') || isManagement()],
@@ -235,7 +236,7 @@
     if (!badge || !(can('edit_orders') || isManagement())) return;
     try {
       const result = await state.supa
-        .from('v_daily_ops_orders_v16')
+        .from('v_current_ops_orders_v1')
         .select('id', { count: 'exact', head: true })
         .in('status', ['confirmed', 'ready_to_pack', 'packing']);
       if (result.error) throw result.error;
@@ -283,7 +284,7 @@
   function defaultLandingPage() {
     if (isManagement()) return './dashboard.html';
     if (can('create_orders')) return './new-order.html';
-    if (can('edit_orders') || can('confirm_payments')) return './orderpage.html';
+    if (can('edit_orders') || can('confirm_payments')) return './orderpage.html?scope=new';
     if (can('update_tracking')) return './tracking.html';
     if (can('view_daily_summary')) return './daily.html';
     return './todo.html';
@@ -393,13 +394,27 @@
     });
   }
 
+  function buildOpsScopeBanner() {
+    const page=document.body.dataset.page||'';
+    if(!['dashboard','orders','payments','packing','waybill','notebook','tracking','todo'].includes(page)) return;
+    if(page==='orders'&&new URLSearchParams(location.search).get('scope')!=='new')return;
+    if(document.querySelector('.ops-scope-banner')) return;
+    const topbar=document.querySelector('.topbar');
+    if(!topbar) return;
+    const banner=document.createElement('div');
+    banner.className='ops-scope-banner';
+    banner.innerHTML=`<div><span class="ops-scope-pill">NEW OPERATION</span><strong>Clean queue</strong><small>Orders encoded from Dec 8, 2026 onward. Older orders stay in Orders for manual updates.</small></div><a href="./orderpage.html">Orders</a>`;
+    topbar.insertAdjacentElement('afterend',banner);
+  }
+
   function initShell() {
     buildNavigation();
     buildMobileShell();
+    buildOpsScopeBanner();
     if ($('userEmail')) $('userEmail').textContent = state.profile.full_name || state.profile.email || state.session.user.email || '—';
     if ($('userRole')) $('userRole').textContent = String(state.role).toUpperCase();
-    const active = document.body.dataset.page;
-    $$('[data-nav]').forEach((link) => link.classList.toggle('active', link.dataset.nav === active));
+    const active = document.body.dataset.page==='orders'&&new URLSearchParams(location.search).get('scope')==='new'?'orders-new':document.body.dataset.page;
+    document.querySelectorAll('[data-nav]').forEach((link) => link.classList.toggle('active', link.dataset.nav === active));
     if ($('logoutBtn')) $('logoutBtn').addEventListener('click', async () => {
       await state.supa.auth.signOut();
       location.replace('./index.html');

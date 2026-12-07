@@ -36,35 +36,37 @@
           <span id="dashboardBasisNote" class="filter-note">Based on Order Date</span>
         </div>
       </article>
-      <div id="dashboardDataCoverage" class="dashboard-coverage"><strong>Data coverage:</strong> Loading complete history…</div>
+      <div id="dashboardDataCoverage" class="dashboard-coverage"><strong>Data coverage:</strong> Loading historical business performance…</div>
 
+      <h3>Business Performance — All History</h3>
       <section class="kpi-grid six dashboard-number-grid">
-        <article class="kpi number-card cash"><span>Cash Collected</span><strong id="kpiCash">₱0</strong><small>Verified payments</small></article>
-        <article class="kpi number-card"><span>Product Sales</span><strong id="kpiProductSales">₱0</strong><small>Product payment allocations</small></article>
-        <article class="kpi number-card"><span>Shipping Fees Collected</span><strong id="kpiShipping">₱0</strong><small>Customer shipping paid</small></article>
-        <article class="kpi number-card"><span>Orders</span><strong id="kpiOrders">0</strong><small>Unique orders</small></article>
-        <article class="kpi number-card"><span>Pieces Sold</span><strong id="kpiPieces">0</strong><small>All order categories</small></article>
-        <article class="kpi number-card"><span>Average Order Value</span><strong id="kpiAverage">₱0</strong><small>Cash collected ÷ orders</small></article>
+        <article class="kpi number-card cash"><span>Cash Collected</span><strong id="kpiCash">—</strong><small>Verified payments</small></article>
+        <article class="kpi number-card"><span>Product Sales</span><strong id="kpiProductSales">—</strong><small>Product payment allocations</small></article>
+        <article class="kpi number-card"><span>Shipping Fees Collected</span><strong id="kpiShipping">—</strong><small>Customer shipping paid</small></article>
+        <article class="kpi number-card"><span>Orders</span><strong id="kpiOrders">—</strong><small>Unique orders</small></article>
+        <article class="kpi number-card"><span>Pieces Sold</span><strong id="kpiPieces">—</strong><small>All order categories</small></article>
+        <article class="kpi number-card"><span>Average Order Value</span><strong id="kpiAverage">—</strong><small>Cash collected ÷ orders</small></article>
       </section>
 
       <article class="card">
         <div class="card-head">
-          <div><h3>Fulfillment Operations</h3><p>Live workflow health for packing, J&amp;T shipments, invoices, and overdue orders.</p></div>
+          <div><h3>Fulfillment Operations</h3><p>Current Ops only — packing, J&amp;T shipments, invoices, and overdue orders.</p></div>
           <a class="btn" href="./waybill.html">Open Shipment Management</a>
         </div>
         <div class="card-body">
+          <p id="dashboardOpsCoverage" role="status">Loading Current Ops…</p>
           <section class="kpi-grid fulfillment-owner-kpis">
-            <article class="kpi"><span>New Orders</span><strong id="opsNewOrders">0</strong></article>
-            <article class="kpi danger"><span>Not Listed</span><strong id="opsNotListed">0</strong></article>
-            <article class="kpi"><span>Awaiting Preparation</span><strong id="opsAwaitingPacking">0</strong></article>
-            <article class="kpi"><span>Being Packed</span><strong id="opsPacking">0</strong></article>
-            <article class="kpi"><span>Packed Today</span><strong id="opsPackedToday">0</strong></article>
-            <article class="kpi danger"><span>Needs Waybill</span><strong id="opsNeedsWaybill">0</strong></article>
-            <article class="kpi"><span>Awaiting Pickup</span><strong id="opsAwaitingPickup">0</strong></article>
-            <article class="kpi"><span>Awaiting Tracking</span><strong id="opsAwaitingTracking">0</strong></article>
-            <article class="kpi"><span>Shipped Today</span><strong id="opsShippedToday">0</strong></article>
-            <article class="kpi warn"><span>Invoice Not Sent</span><strong id="opsInvoiceMissing">0</strong></article>
-            <article class="kpi danger"><span>Overdue Orders</span><strong id="opsOverdue">0</strong></article>
+            <article class="kpi"><span>New Orders</span><strong id="opsNewOrders">—</strong></article>
+            <article class="kpi danger"><span>Not Listed</span><strong id="opsNotListed">—</strong></article>
+            <article class="kpi"><span>Awaiting Preparation</span><strong id="opsAwaitingPacking">—</strong></article>
+            <article class="kpi"><span>Being Packed</span><strong id="opsPacking">—</strong></article>
+            <article class="kpi"><span>Packed Today</span><strong id="opsPackedToday">—</strong></article>
+            <article class="kpi danger"><span>Needs Waybill</span><strong id="opsNeedsWaybill">—</strong></article>
+            <article class="kpi"><span>Awaiting Pickup</span><strong id="opsAwaitingPickup">—</strong></article>
+            <article class="kpi"><span>Awaiting Tracking</span><strong id="opsAwaitingTracking">—</strong></article>
+            <article class="kpi"><span>Shipped Today</span><strong id="opsShippedToday">—</strong></article>
+            <article class="kpi warn"><span>Invoice Not Sent</span><strong id="opsInvoiceMissing">—</strong></article>
+            <article class="kpi danger"><span>Overdue Orders</span><strong id="opsOverdue">—</strong></article>
             <article class="kpi"><span>Avg. Processing</span><strong id="opsAvgProcessing">—</strong></article>
           </section>
         </div>

@@ -23,25 +23,26 @@
 <header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-edit-orders" href="./packing.html">Packing Queue</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
 <main class="page"><div class="page-guide compact-guide"><strong>Orders = records.</strong> See the current status, use the next-action button, or open the order for complete details.</div>
 
+<div class="order-workflow-tabs" aria-label="Order operation"><a class="btn order-workflow-tab" data-order-scope="old" href="./orderpage.html">Orders</a><a class="btn order-workflow-tab" data-order-scope="new" href="./orderpage.html?scope=new">Orders New Operation</a></div>
 <div class="order-workflow-tabs">
-  <button class="order-workflow-tab active" type="button" data-order-workflow="all">All Orders <span id="ordersTabAll">0</span></button>
-  <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">0</span></button>
-  <button class="order-workflow-tab" type="button" data-order-workflow="late">Late Input <span id="ordersTabLate">0</span></button>
-  <button class="order-workflow-tab" type="button" data-order-workflow="hold">Needs Attention <span id="ordersTabHold">0</span></button>
+  <button class="order-workflow-tab active" type="button" data-order-workflow="all">All Orders <span id="ordersTabAll">—</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">—</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="late">Late Input <span id="ordersTabLate">—</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="hold">Needs Attention <span id="ordersTabHold">—</span></button>
 </div>
 
 <section class="orders-workflow-kpis">
-  <article><span>Orders</span><strong id="ordersKpiTotal">0</strong><small>Total orders in system</small></article>
-  <article><span>Ready to Pack</span><strong id="ordersKpiReady">0</strong><small>Listed and waiting for packer</small></article>
-  <article><span>Packing</span><strong id="ordersKpiPacking">0</strong><small>Currently being packed</small></article>
-  <article><span>Packed</span><strong id="ordersKpiPacked">0</strong><small>Ready for shipment</small></article>
-  <article><span>On Hold</span><strong id="ordersKpiHold">0</strong><small>Needs attention</small></article>
+  <article><span>Orders</span><strong id="ordersKpiTotal">—</strong><small>Total orders in system</small></article>
+  <article><span>Ready to Pack</span><strong id="ordersKpiReady">—</strong><small>Listed and waiting for packer</small></article>
+  <article><span>Packing</span><strong id="ordersKpiPacking">—</strong><small>Currently being packed</small></article>
+  <article><span>Packed</span><strong id="ordersKpiPacked">—</strong><small>Ready for shipment</small></article>
+  <article><span>On Hold</span><strong id="ordersKpiHold">—</strong><small>Needs attention</small></article>
 </section>
 
 <article class="card">
 <div class="card-head filters-head">
 <div><h3>All orders</h3><p>Filter by the exact order, payment, shipped, or delivered date.</p></div>
-<div class="order-count-meta"><span class="pill" id="orderResultCount">0 orders</span><small id="ordersDataCoverage" class="muted">Loading history…</small></div>
+<div class="order-count-meta"><span class="pill" id="orderResultCount">Loading…</span><small id="ordersDataCoverage" class="muted">Loading history…</small></div>
 </div>
 <div class="card-body order-filter-panel">
 <label class="filter-search-wide">Search<input id="orderSearch" placeholder="Customer, phone, Facebook, order or tracking"/></label>
@@ -68,7 +69,7 @@
 <button class="btn primary" id="applyBulkOrderAction">Apply</button>
 <button class="btn" id="clearBulkSelection">Clear Selection</button>
 </div>
-<div class="table-wrap" id="ordersTable"></div>
+<div class="table-wrap" id="ordersTable">Loading orders…</div>
 </article>
 </main>
 </section>

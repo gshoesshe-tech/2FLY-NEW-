@@ -253,7 +253,7 @@ Thank you!` : `Hi! Released na po ang order ${order.order_number} through ${meth
   }
 
   async function load() {
-    const result = await TF.state.supa.from('v_daily_ops_orders_v16').select('*').order('order_date', { ascending: true }).limit(10000);
+    const result = await TF.state.supa.from('v_current_ops_orders_v1').select('*').order('order_date', { ascending: true }).limit(10000);
     if (result.error) throw result.error;
     orders = result.data || [];
     render();
