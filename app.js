@@ -553,20 +553,29 @@
         savedOrderNumber=result.data?.order_number||'';
         submittedCount=1;
 
+        const paymentErrors=[];
         for(const slot of paymentSlots.slice(1)){
-          const proofPath=await uploadProof(slot.proofInput);
-          const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
-            p_order_id:savedOrderId,
-            p_payment_date:slot.date||TF.today(),
-            p_amount:TF.num(slot.amount),
-            p_payment_method:slot.method,
-            p_cash_account_id:slot.account,
-            p_reference_number:slot.reference,
-            p_proof_storage_path:proofPath,
-            p_notes:null
-          });
-          if(extra.error) throw extra.error;
-          submittedCount+=1;
+          try{
+            const proofPath=await uploadProof(slot.proofInput);
+            const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
+              p_order_id:savedOrderId,
+              p_payment_date:slot.date||TF.today(),
+              p_amount:TF.num(slot.amount),
+              p_payment_method:slot.method,
+              p_cash_account_id:slot.account,
+              p_reference_number:slot.reference,
+              p_proof_storage_path:proofPath,
+              p_notes:null
+            });
+            if(extra.error) throw extra.error;
+            submittedCount+=1;
+          }catch(error){
+            paymentErrors.push(`Payment ${slot.slot}: ${error.message||error}`);
+          }
+        }
+        if(paymentErrors.length){
+          console.warn('Some New Order payments were not submitted',paymentErrors);
+          TF.toast(`Order saved. ${submittedCount} payment(s) submitted; ${paymentErrors.length} need manual retry from Orders.`,true);
         }
       }else{
         result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:items,p_payment:null,p_confirm_payment:false});
