@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Notebook Records | 2FLY Staff</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./notebook.js"></script>
+</head>
+<body data-page="notebook" data-required-role="team">
+<div id="toast" class="toast"></div>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="side-brand"><div class="logo small">2F</div><div><strong>2FLY Daily Ops</strong><span>Orders • Stock • Tracking</span></div></div>
+    <nav></nav>
+    <div class="side-user"><span id="userEmail">—</span><strong id="userRole">—</strong><button id="logoutBtn" class="btn ghost">Log out</button></div>
+  </aside>
+
+  <section class="workspace">
+    <header class="topbar">
+      <div><h2>Notebook Records</h2><p>Digital mirror of the Prepare Notebook and Shipping Notebook. Records update automatically from the normal workflow.</p></div>
+      <div class="top-actions"><a class="btn" href="./packing.html">Packing Queue</a><a class="btn" href="./waybill.html">Shipment</a><button id="refreshBtn" class="btn">Refresh</button></div>
+    </header>
+
+    <main class="page">
+      <section class="notebook-kpis">
+        <article><span>Listed Today</span><strong id="notebookListedToday">0</strong><small>Prepare notebook entries</small></article>
+        <article><span>Packed Today</span><strong id="notebookPackedToday">0</strong><small>Moved to shipping record</small></article>
+        <article><span>Awaiting Waybill</span><strong id="notebookWaybillCount">0</strong><small>J&T packed orders</small></article>
+        <article><span>Shipped Today</span><strong id="notebookShippedToday">0</strong><small>Courier handoff completed</small></article>
+      </section>
+
+      <div class="notebook-tabs">
+        <button class="notebook-tab active" type="button" data-notebook-tab="prepare">▣ Prepare Notebook <span id="prepareTabCount">0</span></button>
+        <button class="notebook-tab" type="button" data-notebook-tab="shipping">▱ Shipping Notebook <span id="shippingTabCount">0</span></button>
+      </div>
+
+      <article class="card notebook-flow-card">
+        <div class="notebook-flow-step"><strong>Prepare record</strong><span>Created when staff clicks <b>Listed in Notebook</b>.</span></div>
+        <span class="notebook-flow-arrow">→</span>
+        <div class="notebook-flow-step"><strong>Shipping record</strong><span>Appears automatically when staff clicks <b>Mark Packed</b>.</span></div>
+        <span class="notebook-flow-arrow">→</span>
+        <div class="notebook-flow-step"><strong>Shipment updates</strong><span>Waybill, pickup, tracking, invoice and delivery stay attached to the same order.</span></div>
+      </article>
+
+      <article class="card">
+        <div class="card-body notebook-filter-bar">
+          <label class="notebook-search">Search<input id="notebookSearch" placeholder="Order #, customer, phone, tracking"></label>
+          <label>Date
+            <select id="notebookDatePreset">
+              <option value="all">All Dates</option>
+              <option value="today">Today</option>
+              <option value="last7">Last 7 Days</option>
+              <option value="this_month">This Month</option>
+            </select>
+          </label>
+          <label>Fulfillment
+            <select id="notebookFulfillment">
+              <option value="all">All Methods</option>
+              <option value="jnt">J&T</option>
+              <option value="lalamove">Lalamove</option>
+              <option value="walk_in">Walk-in / Pickup</option>
+              <option value="unselected">Not Selected</option>
+            </select>
+          </label>
+          <label>Sort
+            <select id="notebookSort">
+              <option value="newest">Newest Record First</option>
+              <option value="oldest">Oldest Record First</option>
+            </select>
+          </label>
+          <button id="notebookClear" class="btn" type="button">Clear</button>
+        </div>
+      </article>
+
+      <article id="prepareNotebookPanel" class="card notebook-panel">
+        <div class="card-head">
+          <div><h3>Prepare Notebook</h3><p>Every order that has been physically written in the preparing notebook.</p></div>
+          <span id="prepareResultCount" class="pill">0 records</span>
+        </div>
+        <div id="prepareNotebookList"></div>
+      </article>
+
+      <article id="shippingNotebookPanel" class="card notebook-panel hidden">
+        <div class="card-head">
+          <div><h3>Shipping Notebook</h3><p>Every packed order, with its courier and current shipment progress.</p></div>
+          <span id="shippingResultCount" class="pill">0 records</span>
+        </div>
+        <div id="shippingNotebookList"></div>
+      </article>
+    </main>
+  </section>
+</div>
+</body>
+</html>
