@@ -169,6 +169,7 @@
     const result=await TF.state.supa.from('v_payment_verification_queue_v16').select('*').eq('status','submitted').order('submitted_at',{ascending:true});
     if(result.error) throw result.error;
     payments=result.data||[];
+    for(const id of [...selectedPayments]) if(!payments.some(row=>row.payment_id===id&&row.status==='submitted')) selectedPayments.delete(id);
     orderMap=await loadOrders([...new Set(payments.map(p=>p.order_id).filter(Boolean))]);
     refreshFilters();
     await render();
