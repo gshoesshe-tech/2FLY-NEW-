@@ -534,6 +534,7 @@
       let savedOrderId='';
       let savedOrderNumber='';
       let submittedCount=0;
+      let paymentErrors=[];
 
       if(submitPayment){
         const first=paymentSlots[0];
@@ -553,7 +554,6 @@
         savedOrderNumber=result.data?.order_number||'';
         submittedCount=1;
 
-        const paymentErrors=[];
         for(const slot of paymentSlots.slice(1)){
           try{
             const proofPath=await uploadProof(slot.proofInput);
@@ -583,12 +583,19 @@
         savedOrderId=result.data?.order_id||'';
         savedOrderNumber=result.data?.order_number||'';
       }
-      TF.toast(submitPayment ? `Order saved and ${submittedCount} payment${submittedCount===1?'':'s'} sent for verification` : 'Order saved as Awaiting Payment');
+      if(submitPayment){
+        if(paymentErrors.length) TF.toast(`Order saved. ${submittedCount} payment(s) submitted; ${paymentErrors.length} need manual retry from Orders.`,true);
+        else TF.toast(`Order saved and ${submittedCount} payment${submittedCount===1?'':'s'} sent for verification`);
+      }else{
+        TF.toast('Order saved as Awaiting Payment');
+      }
       resetForm();
       if (has('orderSaveSuccess')) {
         TF.$('orderEntry').classList.add('hidden');
         TF.$('orderSaveSuccess').classList.remove('hidden');
-        TF.$('savedOrderMessage').textContent = savedOrderNumber ? `${savedOrderNumber} is now recorded.` : 'The order is now recorded.';
+        TF.$('savedOrderMessage').textContent = savedOrderNumber
+          ? `${savedOrderNumber} is now recorded.${paymentErrors.length ? ' Some extra payment tabs need to be retried from Orders.' : ''}`
+          : 'The order is now recorded.';
         TF.$('viewSavedOrderBtn').href = savedOrderId ? `./orderpage.html?open=${encodeURIComponent(savedOrderId)}` : './orderpage.html';
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
