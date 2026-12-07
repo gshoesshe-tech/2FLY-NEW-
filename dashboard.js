@@ -373,7 +373,7 @@
 
   async function load() {
     const [orderRows, paymentRows, allocationRows, itemRows, stateRows, shipmentRows, eventRows, activityRows] = await Promise.all([
-      fetchAll('v_daily_ops_orders_v16', '*', [
+      fetchAll('v_current_ops_orders_v1', '*', [
         { column: 'order_date', ascending: false },
         { column: 'created_at', ascending: false }
       ]),
@@ -390,7 +390,7 @@
         { column: 'line_number', ascending: true }
       ]),
       fetchAll('fulfillment_order_state_v2', '*', [{column:'updated_at',ascending:false}]),
-      fetchAll('v_fulfillment_shipments_v2', '*', [{column:'created_at',ascending:false}]),
+      fetchAll('v_current_fulfillment_shipments_v1', '*', [{column:'created_at',ascending:false}]),
       fetchAll('fulfillment_events_v2', '*', [{column:'created_at',ascending:false}]),
       fetchAll('v_order_activity_v14', 'order_id,new_status,created_at,full_name,email', [{column:'created_at',ascending:false}])
     ]);
