@@ -153,6 +153,8 @@
 
   function fillBase() {
     if (has('paymentAccount')) TF.$('paymentAccount').innerHTML = TF.accountOptions(true);
+    document.querySelectorAll('[data-new-payment-account]').forEach((select)=>{ select.innerHTML=TF.accountOptions(true); });
+    document.querySelectorAll('[data-new-payment-date]').forEach((input)=>{ input.value=TF.today(); });
     if (has('addPaymentAccount')) TF.$('addPaymentAccount').innerHTML = TF.accountOptions(true);
     if (has('orderDate')) TF.$('orderDate').value = TF.today();
     if (has('paymentDate')) TF.$('paymentDate').value = TF.today();
@@ -355,6 +357,7 @@
       if (!current || Math.abs(current - lastExpected) < 0.02) TF.$('paymentAmount').value = expected.toFixed(2);
     }
     lastExpected = expected;
+    refreshNewOrderPaymentSummary();
   }
 
   async function compressPaymentProof(file) {
@@ -440,6 +443,53 @@
     return window.confirm(`Possible duplicate order found:\n\n${list}\n\nSave this order anyway?`);
   }
 
+  function activateNewOrderPaymentTab(slot){
+    document.querySelectorAll('[data-new-payment-tab]').forEach((button)=>button.classList.toggle('active',Number(button.dataset.newPaymentTab)===slot));
+    document.querySelectorAll('[data-new-payment-panel]').forEach((panel)=>panel.classList.toggle('hidden',Number(panel.dataset.newPaymentPanel)!==slot));
+  }
+
+  function newOrderPaymentSlot(slot){
+    if(slot===1){
+      return {
+        slot,
+        date:TF.$('paymentDate')?.value||TF.today(),
+        amount:TF.num(TF.$('paymentAmount')?.value),
+        method:TF.$('paymentMethod')?.value||'gcash',
+        account:TF.$('paymentAccount')?.value||'',
+        reference:TF.$('paymentReference')?.value.trim()||'',
+        proofInput:TF.$('paymentProof')
+      };
+    }
+    const panel=document.querySelector(`[data-new-payment-panel="${slot}"]`);
+    if(!panel) return null;
+    return {
+      slot,
+      date:panel.querySelector('[data-new-payment-date]')?.value||TF.today(),
+      amount:TF.num(panel.querySelector('[data-new-payment-amount]')?.value),
+      method:panel.querySelector('[data-new-payment-method]')?.value||'gcash',
+      account:panel.querySelector('[data-new-payment-account]')?.value||'',
+      reference:panel.querySelector('[data-new-payment-reference]')?.value.trim()||'',
+      proofInput:panel.querySelector('[data-new-payment-proof]')
+    };
+  }
+
+  function newOrderFilledPayments(){
+    return [1,2,3,4,5].map(newOrderPaymentSlot).filter((slot)=>slot&&(
+      slot.amount>0||slot.account||slot.reference||slot.proofInput?.files?.length
+    ));
+  }
+
+  function refreshNewOrderPaymentSummary(){
+    if(!has('newOrderPaymentSummary')) return;
+    const rows=newOrderFilledPayments();
+    const total=rows.reduce((sum,row)=>sum+TF.num(row.amount),0);
+    TF.$('newOrderPaymentCount').textContent=`${rows.length}/5 filled`;
+    TF.$('newOrderPaymentSummary').innerHTML=
+      `<div><span>Order total</span><strong>${TF.money(productTotal()+shippingFee())}</strong></div>`+
+      `<div><span>Payments entered</span><strong>${TF.money(total)}</strong></div>`+
+      `<div><span>Remaining after entered payments</span><strong>${TF.money(Math.max(productTotal()+shippingFee()-total,0))}</strong></div>`;
+  }
+
   function validatePaymentSubmission(method, accountId, reference, proofFile, amount) {
     if (TF.num(amount) <= 0) throw new Error('Enter the amount sent.');
     if (!accountId) throw new Error('Select the account where the customer says the payment entered.');
@@ -452,18 +502,13 @@
     TF.setLoading(button, true, submitPayment ? 'Submitting…' : 'Saving…');
     try {
       validateItems();
-      const amount = TF.num(TF.$('paymentAmount').value);
-      if (submitPayment) validatePaymentSubmission(
-        TF.$('paymentMethod').value,
-        TF.$('paymentAccount').value,
-        TF.$('paymentReference').value,
-        TF.$('paymentProof').files?.[0],
-        amount
-      );
+      const paymentSlots = submitPayment ? newOrderFilledPayments() : [];
+      if (submitPayment && !paymentSlots.length) throw new Error('Fill at least one payment tab first.');
+      if (paymentSlots.length > 5) throw new Error('Maximum 5 payment records per order.');
+      for(const slot of paymentSlots) validatePaymentSubmission(slot.method,slot.account,slot.reference,slot.proofInput?.files?.[0],slot.amount);
       const raw = TF.$('orderPaste').value.trim();
       const fingerprint = raw ? await TF.sha256(raw) : await TF.sha256(JSON.stringify({ phone: TF.$('orderPhone').value, date: TF.$('orderDate').value, items: parsedItems, total: productTotal() + shippingFee() }));
       if (!(await duplicateWarning(fingerprint))) return;
-      const proof = submitPayment ? await uploadProof(TF.$('paymentProof')) : '';
       const order = {
         raw_order_form: raw,
         form_fingerprint: fingerprint,
@@ -485,22 +530,51 @@
         quantity: TF.num(item.quantity),
         unit_price: TF.num(item.unit_price)
       }));
-      const payment = submitPayment ? {
-        payment_date: TF.$('paymentDate').value || TF.today(),
-        amount,
-        payment_method: TF.$('paymentMethod').value,
-        cash_account_id: TF.$('paymentAccount').value,
-        reference_number: TF.$('paymentReference').value.trim(),
-        proof_storage_path: proof,
-        notes: null
-      } : null;
-      const result = submitPayment
-        ? await TF.state.supa.rpc('create_order_with_payment_submission_v16', { p_order: order, p_items: items, p_payment: payment })
-        : await TF.state.supa.rpc('create_daily_order_v14', { p_order: order, p_items: items, p_payment: null, p_confirm_payment: false });
-      if (result.error) throw result.error;
-      TF.toast(submitPayment ? 'Order saved and payment sent for verification' : 'Order saved as Awaiting Payment');
-      const savedOrderId = result.data?.order_id || '';
-      const savedOrderNumber = result.data?.order_number || '';
+      let result;
+      let savedOrderId='';
+      let savedOrderNumber='';
+      let submittedCount=0;
+
+      if(submitPayment){
+        const first=paymentSlots[0];
+        const firstProof=await uploadProof(first.proofInput);
+        const firstPayment={
+          payment_date:first.date||TF.today(),
+          amount:TF.num(first.amount),
+          payment_method:first.method,
+          cash_account_id:first.account,
+          reference_number:first.reference,
+          proof_storage_path:firstProof,
+          notes:null
+        };
+        result=await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:items,p_payment:firstPayment});
+        if(result.error) throw result.error;
+        savedOrderId=result.data?.order_id||'';
+        savedOrderNumber=result.data?.order_number||'';
+        submittedCount=1;
+
+        for(const slot of paymentSlots.slice(1)){
+          const proofPath=await uploadProof(slot.proofInput);
+          const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
+            p_order_id:savedOrderId,
+            p_payment_date:slot.date||TF.today(),
+            p_amount:TF.num(slot.amount),
+            p_payment_method:slot.method,
+            p_cash_account_id:slot.account,
+            p_reference_number:slot.reference,
+            p_proof_storage_path:proofPath,
+            p_notes:null
+          });
+          if(extra.error) throw extra.error;
+          submittedCount+=1;
+        }
+      }else{
+        result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:items,p_payment:null,p_confirm_payment:false});
+        if(result.error) throw result.error;
+        savedOrderId=result.data?.order_id||'';
+        savedOrderNumber=result.data?.order_number||'';
+      }
+      TF.toast(submitPayment ? `Order saved and ${submittedCount} payment${submittedCount===1?'':'s'} sent for verification` : 'Order saved as Awaiting Payment');
       resetForm();
       if (has('orderSaveSuccess')) {
         TF.$('orderEntry').classList.add('hidden');
@@ -527,6 +601,13 @@
     parsedItems = [];
     ['orderPaste', 'orderCustomer', 'orderPhone', 'orderFacebook', 'orderAddress', 'orderNotes', 'paymentReference'].forEach((id) => { TF.$(id).value = ''; });
     TF.$('paymentProof').value = '';
+    document.querySelectorAll('[data-new-payment-panel]').forEach((panel)=>{
+      if(panel.dataset.newPaymentPanel==='1') return;
+      panel.querySelectorAll('input').forEach((input)=>{ if(input.type==='date') input.value=TF.today(); else input.value=''; });
+      panel.querySelectorAll('select').forEach((select)=>{ if(select.hasAttribute('data-new-payment-method')) select.value='gcash'; else select.value=''; });
+    });
+    if(has('newOrderPaymentTabs')) activateNewOrderPaymentTab(1);
+    refreshNewOrderPaymentSummary();
     TF.$('orderDate').value = TF.today();
     TF.$('paymentDate').value = TF.today();
     TF.$('orderType').value = 'regular';
@@ -1768,6 +1849,9 @@ Thank you for ordering!`
       TF.$('shippingFee').addEventListener('input', () => updateTotals(true));
       TF.$('saveAwaitingBtn').addEventListener('click', () => saveOrder(false));
       TF.$('saveSubmitBtn').addEventListener('click', () => saveOrder(true));
+      document.querySelectorAll('[data-new-payment-tab]').forEach((button)=>button.addEventListener('click',()=>activateNewOrderPaymentTab(Number(button.dataset.newPaymentTab))));
+      TF.$('newOrderPaymentPanels')?.addEventListener('input',refreshNewOrderPaymentSummary);
+      TF.$('newOrderPaymentPanels')?.addEventListener('change',refreshNewOrderPaymentSummary);
       TF.$('saveEditBtn').addEventListener('click', saveEdit);
       TF.$('cancelEditBtn').addEventListener('click', resetForm);
       if (has('createAnotherOrderBtn')) TF.$('createAnotherOrderBtn').addEventListener('click', () => { resetForm(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
