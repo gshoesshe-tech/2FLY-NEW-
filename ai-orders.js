@@ -435,7 +435,7 @@
     if (card) {
       const total = card.querySelector('[data-expected-total]');
       if (total) total.textContent = TF.money(expected);
-      const paymentAmountInput = card.querySelector('[data-ai-field="payment_amount"]');
+      const paymentAmountInput = card.querySelector('[data-ai-payment-field="payment_amount"][data-slot="1"]');
       if (paymentAmountInput && record.payment_amount_auto) paymentAmountInput.value = expected.toFixed(2);
       const status = recordStatus(record);
       const statusEl = card.querySelector('[data-card-status]');
