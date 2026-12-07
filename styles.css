@@ -709,7 +709,7 @@ body[data-page="orders"] .order-filter-panel{grid-template-columns:repeat(5,minm
 .orders-clean-table td[data-label="Order"] .order-ops-badge{margin-right:4px}
 
 /* PACKING BOARD */
-.packing-kpis-v2{grid-template-columns:repeat(5,minmax(0,1fr))}
+.packing-kpis-v2{grid-template-columns:repeat(6,minmax(0,1fr))}
 .packing-board-card{overflow:hidden}
 .packing-board{display:grid;grid-template-columns:repeat(4,minmax(245px,1fr));gap:12px;padding:14px;overflow-x:auto}
 .packing-board-column{min-height:550px;border:1px solid #34465b;border-radius:13px;background:linear-gradient(180deg,rgba(26,36,49,.9),rgba(13,20,29,.95));overflow:hidden}
