@@ -622,6 +622,7 @@
     TF.$('saveSubmitBtn').classList.toggle('hidden', !TF.can('create_orders'));
     TF.$('saveEditBtn').classList.add('hidden');
     ['paymentDate', 'paymentAmount', 'paymentMethod', 'paymentAccount', 'paymentReference', 'paymentProof', 'orderDate'].forEach((id) => { TF.$(id).disabled = false; });
+    document.querySelectorAll('[data-new-payment-panel] input,[data-new-payment-panel] select').forEach((el)=>{el.disabled=false;});
     renderItems();
     updateConditions();
   }
@@ -663,6 +664,7 @@
     TF.$('saveSubmitBtn').classList.add('hidden');
     TF.$('saveEditBtn').classList.remove('hidden');
     ['paymentDate', 'paymentAmount', 'paymentMethod', 'paymentAccount', 'paymentReference', 'paymentProof'].forEach((id) => { TF.$(id).disabled = true; });
+    document.querySelectorAll('[data-new-payment-panel] input,[data-new-payment-panel] select').forEach((el)=>{el.disabled=true;});
     renderItems();
     updateConditions();
     if (has('orderDialog') && TF.$('orderDialog').open) TF.$('orderDialog').close();
