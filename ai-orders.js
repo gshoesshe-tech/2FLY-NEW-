@@ -178,6 +178,27 @@
       ocr_account_confidence: '',
       duplicate_payment_refs: [],
       duplicate_payment_checking: false,
+      extra_payments: Array.from({length:4},()=>({
+        payment_enabled:false,
+        payment_method:'gcash',
+        payment_date:TF.today(),
+        payment_amount:0,
+        payment_amount_auto:false,
+        payment_account_id:'',
+        payment_reference:'',
+        payment_proof:null,
+        ocr_status:'',
+        ocr_message:'',
+        ocr_progress:0,
+        ocr_amount:null,
+        ocr_reference:'',
+        ocr_date:'',
+        ocr_account_id:'',
+        ocr_account_confidence:'',
+        duplicate_payment_refs:[],
+        duplicate_payment_checking:false
+      })),
+      active_payment_slot:1,
       duplicate_matches: [],
       allow_duplicate: false,
       saved: false,
@@ -187,6 +208,43 @@
     };
   }
 
+  function paymentState(record,slot){
+    return slot===1 ? record : record.extra_payments?.[slot-2] || null;
+  }
+
+  function paymentSlots(record){
+    return [1,2,3,4,5].map(slot=>({slot,state:paymentState(record,slot)})).filter(row=>row.state);
+  }
+
+  function activePaymentSlots(record){
+    return paymentSlots(record).filter(({state})=>state.payment_enabled);
+  }
+
+  function enteredPaymentTotal(record){
+    return activePaymentSlots(record).reduce((sum,{state})=>sum+TF.num(state.payment_amount),0);
+  }
+
+  function recalculateShippingFromPayments(record){
+    if(record.fulfillment!=='jnt'){
+      record.shipping_fee='0';
+      record.shipping_fee_source='fulfillment';
+      record.shipping_review_message='';
+      return;
+    }
+    if(record.shipping_fee_source==='manual') return;
+    const total=enteredPaymentTotal(record);
+    const diff=roundMoney(total-TF.num(record.product_total));
+    if(diff>=0){
+      record.shipping_fee=diff.toFixed(2);
+      record.shipping_fee_source='payment_sum';
+      record.shipping_review_message=diff===0?'J&T shipping currently calculates to ₱0. Review before saving.':'';
+      return;
+    }
+    record.shipping_fee='';
+    record.shipping_fee_source='';
+    record.shipping_review_message='Partial payments total '+TF.money(total)+'. Enter J&T shipping manually, or add the remaining payment(s) so shipping can be calculated.';
+  }
+
   function issues(record) {
     const list = [...record.base_errors];
     if (!record.customer_name.trim()) list.push('Customer name is required.');
@@ -194,16 +252,19 @@
     if (!record.fulfillment) list.push('Choose fulfillment.');
     if (record.fulfillment === 'jnt' && String(record.shipping_fee).trim() === '') list.push('Enter the J&T shipping fee.');
     if (record.shipping_review_message) list.push(record.shipping_review_message);
-    if (record.payment_enabled) {
-      if (TF.num(record.payment_amount) <= 0) list.push('Payment amount is required.');
-      if (!record.payment_account_id) list.push('Select the receiving account.');
-      if (record.payment_method === 'gcash' && !record.payment_reference.trim()) list.push('GCash reference number is required.');
-      if (record.payment_method === 'gcash' && !record.payment_proof) list.push('GCash payment proof is required.');
-      if (record.ocr_amount !== null && Math.abs(TF.num(record.ocr_amount) - expectedTotal(record)) > 0.02) list.push('Payment screenshot amount ' + TF.money(record.ocr_amount) + ' does not match expected ' + TF.money(expectedTotal(record)) + '.');
-      if (record.duplicate_payment_refs.length) list.push('This GCash reference number is already used on another payment.');
+
+    const active=activePaymentSlots(record);
+    for(const {slot,state:payment} of active){
+      const prefix='Payment '+slot+': ';
+      if (TF.num(payment.payment_amount) <= 0) list.push(prefix+'amount is required.');
+      if (!payment.payment_account_id) list.push(prefix+'select the receiving account.');
+      if (payment.payment_method === 'gcash' && !String(payment.payment_reference||'').trim()) list.push(prefix+'GCash reference number is required.');
+      if (payment.payment_method === 'gcash' && !payment.payment_proof) list.push(prefix+'GCash payment proof is required.');
+      if ((payment.duplicate_payment_refs||[]).length) list.push(prefix+'this GCash reference number is already used on another payment.');
     }
+
     if (record.duplicate_matches.length && !record.allow_duplicate) list.push('Possible duplicate needs confirmation.');
-    return list;
+    return [...new Set(list)];
   }
 
   function recordStatus(record) {
