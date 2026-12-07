@@ -29,6 +29,19 @@
     return all;
   }
 
+  async function fetchStateRows(ids){
+    const all=[];
+    for(let i=0;i<ids.length;i+=150){
+      const result=await TF.state.supa
+        .from('fulfillment_order_state_v2')
+        .select('order_id,listed_at,listed_name,on_hold,hold_reason,invoice_sent_at,invoice_sent_name,delayed,late_input')
+        .in('order_id',ids.slice(i,i+150));
+      if(result.error) throw result.error;
+      all.push(...(result.data||[]));
+    }
+    return all;
+  }
+
   async function fetchOrders(ids){
     const all=[];
     for(let i=0;i<ids.length;i+=150){
@@ -365,10 +378,14 @@
       fetchShippingOrders()
     ]);
     states=listedStates;
-    stateMap=new Map(states.map(state=>[state.order_id,state]));
-
     const listedIds=states.map(row=>row.order_id);
-    const listedOrders=await fetchOrders(listedIds);
+    const shippingIds=shippingOrders.map(order=>order.id);
+    const [listedOrders,shippingStates]=await Promise.all([
+      fetchOrders(listedIds),
+      fetchStateRows(shippingIds)
+    ]);
+    stateMap=new Map([...states,...shippingStates].map(state=>[state.order_id,state]));
+
     const merged=new Map();
     for(const order of [...listedOrders,...shippingOrders]) merged.set(order.id,order);
     orders=[...merged.values()];
