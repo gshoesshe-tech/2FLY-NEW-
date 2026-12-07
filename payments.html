@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Payment Verification | 2FLY</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./payments.js"></script>
+</head>
+<body data-page="payments" data-required-role="team" data-required-permission="confirm_payments">
+<div id="toast" class="toast"></div>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="side-brand"><div class="logo small">2F</div><div><strong>2FLY Daily Ops</strong><span>Orders • Sales • Tracking</span></div></div>
+    <nav></nav>
+    <div class="side-user"><span id="userEmail">—</span><strong id="userRole">—</strong><button id="logoutBtn" class="btn ghost">Log out</button></div>
+  </aside>
+  <section class="workspace">
+    <header class="topbar">
+      <div><h2>Payment Verification</h2><p>Check submitted proofs by receiving account. Confirm only after the payment is visible in the actual account.</p></div>
+      <div class="top-actions"><button id="refreshBtn" class="btn">Refresh</button></div>
+    </header>
+    <main class="page">
+      <section class="kpi-grid four">
+        <article class="kpi warn"><span>Waiting Verification</span><strong id="payWaitingCount">0</strong></article>
+        <article class="kpi"><span>Amount Waiting</span><strong id="payWaitingAmount">₱0</strong></article>
+        <article class="kpi"><span>Receiving Accounts</span><strong id="payAccountCount">0</strong></article>
+        <article class="kpi"><span>Oldest Waiting</span><strong id="payOldestWaiting">—</strong></article>
+      </section>
+
+      <article class="card">
+        <div class="card-body payment-center-filters">
+          <label>Receiving account
+            <select id="paymentAccountFilter"><option value="all">All Accounts</option></select>
+          </label>
+          <label>Search<input id="paymentSearch" placeholder="Order #, customer, reference"></label>
+          <label>Sort
+            <select id="paymentSort"><option value="oldest">Oldest Submission First</option><option value="newest">Newest Submission First</option><option value="largest">Largest Amount First</option></select>
+          </label>
+          <button id="paymentClear" class="btn" type="button">Clear</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head"><div><h3>For Verification</h3><p id="paymentResultCount">Loading…</p></div></div>
+        <div id="paymentVerificationList" class="payment-verification-grid"></div>
+      </article>
+    </main>
+  </section>
+</div>
+</body>
+</html>

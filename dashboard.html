@@ -31,6 +31,7 @@
           <label>Status<select id="dashboardStatus"><option value="all">All Statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="shipped">Shipped</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled / Refunded</option></select></label>
           <label id="dashboardStartWrap" class="hidden">Start date<input id="dashboardStart" type="date"></label>
           <label id="dashboardEndWrap" class="hidden">End date<input id="dashboardEnd" type="date"></label>
+          <label>Fulfillment staff<select id="dashboardStaff"><option value="all">All Staff</option></select></label>
           <button id="applyDashboardFilter" class="btn primary">Apply</button>
           <span id="dashboardBasisNote" class="filter-note">Based on Order Date</span>
         </div>
@@ -44,6 +45,40 @@
         <article class="kpi number-card"><span>Orders</span><strong id="kpiOrders">0</strong><small>Unique orders</small></article>
         <article class="kpi number-card"><span>Pieces Sold</span><strong id="kpiPieces">0</strong><small>All order categories</small></article>
         <article class="kpi number-card"><span>Average Order Value</span><strong id="kpiAverage">₱0</strong><small>Cash collected ÷ orders</small></article>
+      </section>
+
+      <article class="card">
+        <div class="card-head">
+          <div><h3>Fulfillment Operations</h3><p>Live workflow health for packing, J&amp;T shipments, invoices, and overdue orders.</p></div>
+          <a class="btn" href="./waybill.html">Open Shipment Management</a>
+        </div>
+        <div class="card-body">
+          <section class="kpi-grid fulfillment-owner-kpis">
+            <article class="kpi"><span>New Orders</span><strong id="opsNewOrders">0</strong></article>
+            <article class="kpi danger"><span>Not Listed</span><strong id="opsNotListed">0</strong></article>
+            <article class="kpi"><span>Awaiting Preparation</span><strong id="opsAwaitingPacking">0</strong></article>
+            <article class="kpi"><span>Being Packed</span><strong id="opsPacking">0</strong></article>
+            <article class="kpi"><span>Packed Today</span><strong id="opsPackedToday">0</strong></article>
+            <article class="kpi danger"><span>Needs Waybill</span><strong id="opsNeedsWaybill">0</strong></article>
+            <article class="kpi"><span>Awaiting Pickup</span><strong id="opsAwaitingPickup">0</strong></article>
+            <article class="kpi"><span>Awaiting Tracking</span><strong id="opsAwaitingTracking">0</strong></article>
+            <article class="kpi"><span>Shipped Today</span><strong id="opsShippedToday">0</strong></article>
+            <article class="kpi warn"><span>Invoice Not Sent</span><strong id="opsInvoiceMissing">0</strong></article>
+            <article class="kpi danger"><span>Overdue Orders</span><strong id="opsOverdue">0</strong></article>
+            <article class="kpi"><span>Avg. Processing</span><strong id="opsAvgProcessing">—</strong></article>
+          </section>
+        </div>
+      </article>
+
+      <section class="two-col">
+        <article class="card">
+          <div class="card-head"><div><h3>Staff Fulfillment Activity</h3><p>Actions completed in the selected period.</p></div></div>
+          <div class="table-wrap" id="fulfillmentStaffTable"></div>
+        </article>
+        <article class="card">
+          <div class="card-head"><div><h3>Current Bottlenecks</h3><p>Queues with the most unfinished work right now.</p></div></div>
+          <div class="card-body" id="fulfillmentBottlenecks"></div>
+        </article>
       </section>
 
       <section class="two-col wide-left dashboard-main-grid">
