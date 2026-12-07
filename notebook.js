@@ -11,7 +11,7 @@
     const size=1000;
     for(let from=0;from<50000;from+=size){
       const result=await TF.state.supa
-        .from('v_notebook_records_v1')
+        .from('v_current_notebook_records_v1')
         .select('*')
         .order('last_status_at',{ascending:false,nullsFirst:false})
         .range(from,from+size-1);
