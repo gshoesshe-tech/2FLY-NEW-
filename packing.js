@@ -207,7 +207,7 @@
 
   async function freshOrder(id) {
     const result = await TF.state.supa
-      .from('v_daily_ops_orders_v16')
+      .from('v_current_ops_orders_v1')
       .select('*')
       .eq('id', id)
       .single();
@@ -316,7 +316,7 @@
     const pageSize = 1000;
     for (let from = 0; from < 50000; from += pageSize) {
       const result = await TF.state.supa
-        .from('v_daily_ops_orders_v16')
+        .from('v_current_ops_orders_v1')
         .select('*')
         .in('status', ['draft', 'payment_review', 'confirmed', 'ready_to_pack', 'packing'])
         .order('order_date', { ascending: true })
