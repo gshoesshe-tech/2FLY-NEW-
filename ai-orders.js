@@ -288,6 +288,50 @@
     }).join('<br>') + '</small>';
   }
 
+  function paymentOcrHtml(payment){
+    const tone=payment.ocr_status==='done'?'ok':payment.ocr_status==='error'?'danger':'info';
+    if(!payment.ocr_status) return '';
+    return '<div class="notice '+tone+' ai-ocr-status"><strong>'+
+      (payment.ocr_status==='reading'?'Reading payment screenshot…':payment.ocr_status==='done'?'Screenshot read':'Screenshot reader needs review')+
+      '</strong><br><span>'+TF.esc(payment.ocr_message||'')+'</span></div>';
+  }
+
+  function aiPaymentPanelHtml(record,slot){
+    const payment=paymentState(record,slot);
+    if(!payment) return '';
+    const expected=expectedTotal(record);
+    const shownAmount=payment.payment_amount_auto?expected:TF.num(payment.payment_amount);
+    const active=Number(record.active_payment_slot||1)===slot;
+    return '<section class="ai-payment-slot-panel'+(active?'':' hidden')+'" data-ai-payment-panel="'+slot+'">'+
+      '<label class="ai-payment-toggle"><input type="checkbox" data-ai-payment-field="payment_enabled" data-slot="'+slot+'" data-id="'+record.id+'"'+(payment.payment_enabled?' checked':'')+(record.saved?' disabled':'')+'> <strong>Use Payment '+slot+'</strong></label>'+
+      (payment.payment_enabled
+        ? '<div class="ai-order-grid ai-payment-fields">'+
+            '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><small>'+(payment.payment_proof?TF.esc(payment.payment_proof.name)+' selected':'Upload this transfer screenshot. OCR will read amount, reference, date, and receiving account.')+'</small></label>'+
+            '<div class="span-2">'+paymentOcrHtml(payment)+'</div>'+
+            '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-payment-field="payment_amount" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.num(shownAmount).toFixed(2)+'"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="GCash reference"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Receiving account<select data-ai-payment-field="payment_account_id" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'>'+accountOptions(payment.payment_account_id)+'</select></label>'+
+            '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||TF.today())+'"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Method<select data-ai-payment-field="payment_method" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><option value="gcash"'+(payment.payment_method==='gcash'?' selected':'')+'>GCash</option><option value="cash"'+(payment.payment_method==='cash'?' selected':'')+'>Cash</option><option value="bank"'+(payment.payment_method==='bank'?' selected':'')+'>Bank</option><option value="other"'+(payment.payment_method==='other'?' selected':'')+'>Other</option></select></label>'+
+          '</div>'
+        : '<p class="muted">Turn this slot on only when the customer has another separate payment.</p>')+
+    '</section>';
+  }
+
+  function aiPaymentBoxHtml(record){
+    const active=Number(record.active_payment_slot||1);
+    const total=enteredPaymentTotal(record);
+    return '<section class="ai-payment-box ai-multi-payment-box">'+
+      '<div class="ai-payment-heading"><div><strong>Partial payments — up to 5</strong><small>Each transfer has its own proof, reference, receiving account, and OCR result.</small></div><span class="pill">'+activePaymentSlots(record).length+'/5 used</span></div>'+
+      '<div class="ai-payment-slot-tabs">'+[1,2,3,4,5].map(slot=>{
+        const p=paymentState(record,slot);
+        return '<button type="button" class="payment-slot-tab '+(active===slot?'active':'')+'" data-ai-payment-tab="'+slot+'" data-id="'+record.id+'">Payment '+slot+(p?.payment_enabled?' ✓':'')+'</button>';
+      }).join('')+'</div>'+
+      [1,2,3,4,5].map(slot=>aiPaymentPanelHtml(record,slot)).join('')+
+      '<div class="ai-payment-total-summary"><span>Payments entered</span><strong>'+TF.money(total)+'</strong><small>Order total: '+TF.money(expectedTotal(record))+'</small></div>'+
+    '</section>';
+  }
+
   function cardHtml(record) {
     const status = recordStatus(record);
     const currentIssues = issues(record);
@@ -300,9 +344,12 @@
     const warningHtml = dynamicWarnings.length
       ? '<div class="notice warn ai-card-warning">' + dynamicWarnings.map((x) => '• ' + TF.esc(x)).join('<br>') + '</div>'
       : '';
-    const duplicatePaymentHtml = record.duplicate_payment_refs.length
+    const duplicatePaymentRows = paymentSlots(record).flatMap(({slot,state}) =>
+      (state.duplicate_payment_refs||[]).map(match=>({slot,match}))
+    );
+    const duplicatePaymentHtml = duplicatePaymentRows.length
       ? '<div class="notice danger ai-card-warning"><strong>Duplicate GCash reference.</strong><br>' +
-          record.duplicate_payment_refs.map((x) => TF.esc((x.order_number ? x.order_number + ' — ' : '') + (x.status || 'payment') + ' — ' + TF.money(x.amount || 0) + ' — ' + (x.payment_date || ''))).join('<br>') +
+          duplicatePaymentRows.map(({slot,match}) => 'Payment '+slot+' — '+TF.esc((match.order_number ? match.order_number + ' — ' : '') + (match.status || 'payment') + ' — ' + TF.money(match.amount || 0) + ' — ' + (match.payment_date || ''))).join('<br>') +
         '</div>'
       : '';
     const duplicateHtml = record.duplicate_matches.length
@@ -313,11 +360,6 @@
     const savedHtml = record.saved
       ? '<div class="notice ok"><strong>' + TF.esc(record.saved_order_number || 'Order saved') + '</strong> is now in 2FLY Numbers.' + (record.saved_order_id ? ' <a class="btn small" href="./orderpage.html?open=' + encodeURIComponent(record.saved_order_id) + '">View order</a>' : '') + '</div>'
       : '';
-    const ocrTone = record.ocr_status === 'done' ? 'ok' : record.ocr_status === 'error' ? 'danger' : 'info';
-    const ocrHtml = record.ocr_status
-      ? '<div class="notice ' + ocrTone + ' ai-ocr-status"><strong>' + (record.ocr_status === 'reading' ? 'Reading payment screenshot…' : record.ocr_status === 'done' ? 'Screenshot read' : 'Screenshot reader needs review') + '</strong><br><span>' + TF.esc(record.ocr_message || '') + '</span></div>'
-      : '';
-
     return '<article class="card ai-order-card" data-card-id="' + record.id + '">' +
       '<div class="card-head ai-order-card-head"><div><span class="eyebrow">ORDER ' + record.index + '</span><h3>' + TF.esc(record.customer_name || 'Unnamed customer') + '</h3><p>' + TF.num(record.total_quantity).toLocaleString() + ' pcs • ' + TF.money(record.product_total) + ' products</p></div>' +
       '<span class="pill ' + status.tone + '" data-card-status>' + status.label + '</span></div>' +
@@ -354,19 +396,7 @@
           '<div><span>Expected customer total</span><strong data-expected-total>' + TF.money(expected) + '</strong></div>' +
         '</div>' +
 
-        '<section class="ai-payment-box">' +
-          '<div class="ai-payment-heading"><div><strong>Payment proof</strong><small>Upload the GCash screenshot. 2FLY will read the amount, reference, date and receiving account, then calculate J&T shipping from the amount paid.</small></div></div>' +
-          '<label class="ai-payment-toggle"><input type="checkbox" data-ai-field="payment_enabled" data-id="' + record.id + '"' + (record.payment_enabled ? ' checked' : '') + (record.saved ? ' disabled' : '') + '> <strong>Submit payment for verification with this order</strong></label>' +
-          (record.payment_enabled ? '<div class="ai-order-grid ai-payment-fields">' +
-            '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '><small>' + (record.payment_proof ? TF.esc(record.payment_proof.name) + ' selected' : 'Upload the customer GCash screenshot. Payment still requires verification.') + '</small></label>' +
-            '<div class="span-2">' + ocrHtml + '</div>' +
-            '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-field="payment_amount" data-id="' + record.id + '" value="' + TF.num(paymentAmount).toFixed(2) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Reference number<input data-ai-field="payment_reference" data-id="' + record.id + '" value="' + TF.esc(record.payment_reference) + '" placeholder="GCash reference"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Receiving account<select data-ai-field="payment_account_id" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '>' + accountOptions(record.payment_account_id) + '</select></label>' +
-            '<label>Payment date<input type="date" data-ai-field="payment_date" data-id="' + record.id + '" value="' + TF.esc(record.payment_date) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Method<select data-ai-field="payment_method" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '><option value="gcash"' + (record.payment_method === 'gcash' ? ' selected' : '') + '>GCash</option><option value="cash"' + (record.payment_method === 'cash' ? ' selected' : '') + '>Cash</option><option value="bank"' + (record.payment_method === 'bank' ? ' selected' : '') + '>Bank</option><option value="other"' + (record.payment_method === 'other' ? ' selected' : '') + '>Other</option></select></label>' +
-          '</div>' : '<p class="muted">If left off, this order will be saved as Awaiting Payment. You can submit the payment later from Orders.</p>') +
-        '</section>' +
+        aiPaymentBoxHtml(record) +
 
         warningHtml + duplicatePaymentHtml + duplicateHtml +
         '<div class="notice danger' + (currentIssues.length ? '' : ' hidden') + '" data-card-issues>' + currentIssues.map((x) => '• ' + TF.esc(x)).join('<br>') + '</div>' +
