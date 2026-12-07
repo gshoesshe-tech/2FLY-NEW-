@@ -801,7 +801,7 @@
     if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
     if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>order.status==='ready_to_ship').length.toLocaleString();
     if (TF.$('ordersKpiHold')) TF.$('ordersKpiHold').textContent=counts.hold.toLocaleString();
-    document.querySelectorAll('.order-workflow-tab').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
+    document.querySelectorAll('[data-order-workflow]').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
   }
 
 
@@ -1939,7 +1939,7 @@ Thank you for ordering!`
       TF.$('applyBulkOrderAction').addEventListener('click', () => applyBulkAction().catch((error) => TF.fail(error, 'Bulk update failed')));
       TF.$('clearBulkSelection').addEventListener('click', () => { selectedOrderIds.clear(); renderOrders(); });
       TF.$('ordersTable').addEventListener('click', tableAction);
-      document.querySelectorAll('.order-workflow-tab').forEach((button) => button.addEventListener('click', () => {
+      document.querySelectorAll('[data-order-workflow]').forEach((button) => button.addEventListener('click', () => {
         orderWorkflowTab = button.dataset.orderWorkflow || 'all';
         if (orderWorkflowTab === 'delayed' || orderWorkflowTab === 'late') TF.$('orderSort').value = 'oldest_order';
         selectedOrderIds.clear();
