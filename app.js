@@ -792,7 +792,7 @@
     TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
     TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
     if (TF.$('ordersKpiTotal')) TF.$('ordersKpiTotal').textContent=counts.all.toLocaleString();
-    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)).length.toLocaleString();
+    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)&&['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0).length.toLocaleString();
     if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
     if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>order.status==='ready_to_ship').length.toLocaleString();
     if (TF.$('ordersKpiHold')) TF.$('ordersKpiHold').textContent=counts.hold.toLocaleString();
