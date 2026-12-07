@@ -209,8 +209,9 @@
     if(!select) return;
     const current=select.value||'all';
     const names=new Set();
-    fulfillmentEvents.forEach(row=>{if(row.actor_name)names.add(row.actor_name);});
-    orderActivity.forEach(row=>{const name=row.full_name||row.email;if(name)names.add(name);});
+    const currentIds=new Set(orders.map(order=>order.id));
+    fulfillmentEvents.forEach(row=>{if(currentIds.has(row.order_id)&&row.actor_name)names.add(row.actor_name);});
+    orderActivity.forEach(row=>{const name=row.full_name||row.email;if(currentIds.has(row.order_id)&&name)names.add(name);});
     select.innerHTML='<option value="all">All Staff</option>'+[...names].sort().map(name=>`<option value="${TF.esc(name)}">${TF.esc(name)}</option>`).join('');
     if(current==='all'||names.has(current))select.value=current;
   }
@@ -294,7 +295,8 @@
       return byStaff.get(key);
     };
 
-    fulfillmentEvents.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+    const selectedOrderIds=new Set(selection.selectedOrders.map(order=>order.id));
+    fulfillmentEvents.filter(row=>selectedOrderIds.has(row.order_id)&&fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
       const name=row.actor_name||'System';
       if(staffFilter!=='all'&&name!==staffFilter)return;
       const s=ensure(name);
@@ -306,7 +308,7 @@
       s.total++;
     });
 
-    orderActivity.filter(row=>fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
+    orderActivity.filter(row=>selectedOrderIds.has(row.order_id)&&fulfillmentRangeMatch(row.created_at,selection)).forEach(row=>{
       const name=row.full_name||row.email||'System';
       if(staffFilter!=='all'&&name!==staffFilter)return;
       const s=ensure(name);
