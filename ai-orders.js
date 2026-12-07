@@ -1040,80 +1040,128 @@
     }
   }
 
-  function updateOcrStatus(record, message, progress) {
-    record.ocr_status = 'reading';
-    record.ocr_message = message;
-    record.ocr_progress = progress || 0;
+  function updateOcrStatus(record,payment,slot,message,progress) {
+    payment.ocr_status = 'reading';
+    payment.ocr_message = message;
+    payment.ocr_progress = progress || 0;
     const card = document.querySelector('[data-card-id="' + record.id + '"]');
-    const box = card && card.querySelector('.ai-ocr-status');
+    const panel=card?.querySelector('[data-ai-payment-panel="'+slot+'"]');
+    const box = panel && panel.querySelector('.ai-ocr-status');
     if (box) {
       box.className = 'notice info ai-ocr-status';
       box.innerHTML = '<strong>Reading payment screenshot…</strong><br><span>' + TF.esc(message) + '</span>';
     }
   }
 
-  async function readPaymentScreenshot(record, file) {
+  async function prepareOcrFallback(file){
+    if(!('createImageBitmap' in window)) return file;
+    let bitmap;
+    try{
+      bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+      const longest=1800;
+      const scale=Math.max(1,Math.min(2,longest/Math.max(bitmap.width,bitmap.height)));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      if(!ctx) return file;
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+      const d=image.data;
+      for(let i=0;i<d.length;i+=4){
+        const gray=Math.round(.299*d[i]+.587*d[i+1]+.114*d[i+2]);
+        const boosted=gray<145?Math.max(0,gray-35):Math.min(255,gray+28);
+        d[i]=d[i+1]=d[i+2]=boosted;
+      }
+      ctx.putImageData(image,0,0);
+      return await new Promise(resolve=>canvas.toBlob(blob=>resolve(blob||file),'image/png'));
+    }catch(error){
+      console.warn('OCR fallback preprocessing skipped:',error);
+      return file;
+    }finally{
+      bitmap?.close?.();
+    }
+  }
+
+  async function recognizePaymentText(record,payment,slot,file){
+    updateOcrStatus(record,payment,slot,'Starting reader…',0);
+    const first=await window.Tesseract.recognize(file,'eng',{
+      logger:(info)=>{
+        if(!info||info.status!=='recognizing text') return;
+        const pct=Math.max(0,Math.min(100,Math.round(TF.num(info.progress)*100)));
+        updateOcrStatus(record,payment,slot,'Reading text '+pct+'%',pct);
+      }
+    });
+    let text=normalizeOcr(first?.data?.text||'');
+    let reference=extractOcrReference(text);
+    let account=extractOcrAccount(text);
+
+    if(!reference||!account.id){
+      updateOcrStatus(record,payment,slot,'Running enhanced second pass…',100);
+      const enhanced=await prepareOcrFallback(file);
+      const second=await window.Tesseract.recognize(enhanced,'eng');
+      const extra=normalizeOcr(second?.data?.text||'');
+      text=normalizeOcr(text+'\n'+extra);
+      reference=extractOcrReference(text);
+      account=extractOcrAccount(text);
+    }
+    return {text,reference,account};
+  }
+
+  async function readPaymentScreenshot(record,payment,slot,file) {
     if (!file || !String(file.type || '').startsWith('image/')) {
-      record.ocr_status = 'error';
-      record.ocr_message = 'Use an image screenshot (JPG/PNG/WebP) for automatic reading.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Use an image screenshot (JPG/PNG/WebP) for automatic reading.';
       return;
     }
     if (!window.Tesseract || typeof window.Tesseract.recognize !== 'function') {
-      record.ocr_status = 'error';
-      record.ocr_message = 'Screenshot reader did not load. Refresh the page and try again.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Screenshot reader did not load. Refresh the page and try again.';
       return;
     }
 
-    updateOcrStatus(record, 'Starting reader…', 0);
-    const result = await window.Tesseract.recognize(file, 'eng', {
-      logger: (info) => {
-        if (!info || info.status !== 'recognizing text') return;
-        const pct = Math.max(0, Math.min(100, Math.round(TF.num(info.progress) * 100)));
-        updateOcrStatus(record, 'Reading text ' + pct + '%', pct);
-      }
-    });
-
-    const text = normalizeOcr(result && result.data && result.data.text);
-    const amount = extractOcrAmount(text, expectedTotal(record));
-    const reference = extractOcrReference(text);
+    const recognized=await recognizePaymentText(record,payment,slot,file);
+    const text=recognized.text;
+    const amount = extractOcrAmount(text, TF.num(payment.payment_amount)||expectedTotal(record));
+    const reference = recognized.reference;
     const paymentDate = extractOcrDate(text);
-    const accountMatch = extractOcrAccount(text);
+    const accountMatch = recognized.account;
 
-    record.ocr_amount = amount;
-    record.ocr_reference = reference;
-    record.ocr_date = paymentDate;
-    record.ocr_account_id = accountMatch.id || '';
-    record.ocr_account_confidence = accountMatch.confidence || '';
+    payment.ocr_amount = amount;
+    payment.ocr_reference = reference;
+    payment.ocr_date = paymentDate;
+    payment.ocr_account_id = accountMatch.id || '';
+    payment.ocr_account_confidence = accountMatch.confidence || '';
 
     const detected = [];
     const missing = [];
     if (amount !== null) {
-      record.payment_amount = amount;
-      record.payment_amount_auto = false;
-      applyPaymentAmountToShipping(record, amount);
+      payment.payment_amount = amount;
+      payment.payment_amount_auto = false;
+      recalculateShippingFromPayments(record);
       detected.push('amount ' + TF.money(amount));
-      if (record.fulfillment === 'jnt' && record.shipping_fee_source === 'payment') detected.push('shipping ' + TF.money(record.shipping_fee));
+      if (record.fulfillment === 'jnt' && ['payment','payment_sum'].includes(record.shipping_fee_source)) detected.push('shipping ' + TF.money(record.shipping_fee));
     } else missing.push('amount');
     if (reference) {
-      record.payment_reference = reference;
+      payment.payment_reference = reference;
       detected.push('reference ' + reference);
-      await checkPaymentReferenceDuplicate(record);
-      if (record.duplicate_payment_refs.length) detected.push('duplicate reference found');
+      await checkPaymentReferenceDuplicate(record,payment);
+      if ((payment.duplicate_payment_refs||[]).length) detected.push('duplicate reference found');
     } else missing.push('reference');
     if (paymentDate) {
-      record.payment_date = paymentDate;
+      payment.payment_date = paymentDate;
       detected.push('date ' + paymentDate);
     }
     if (accountMatch.id) {
-      record.payment_account_id = accountMatch.id;
+      payment.payment_account_id = accountMatch.id;
       const account = TF.state.accounts.find((row) => row.id === accountMatch.id);
       detected.push('account ' + (account ? account.name : accountMatch.label) + ' (' + (accountMatch.confidence || 'matched') + ')');
-    } else if (accountMatch.label) {
-      missing.push('receiving account mapping');
+    } else {
+      missing.push('receiving account');
     }
 
-    record.ocr_status = detected.length ? 'done' : 'error';
-    record.ocr_message = detected.length
+    payment.ocr_status = detected.length ? 'done' : 'error';
+    payment.ocr_message = detected.length
       ? 'Detected ' + detected.join(' · ') + (missing.length ? '. Check manually: ' + missing.join(', ') + '.' : '.')
       : 'Could not confidently read the payment details. Keep the screenshot attached and enter the fields manually.';
   }
@@ -1122,22 +1170,26 @@
     const input = event.target.closest('[data-ai-proof]');
     if (!input) return;
     const record = records.find((row) => row.id === input.dataset.id);
-    if (!record || record.saved) return;
+    const slot=Number(input.dataset.slot||1);
+    const payment=record?paymentState(record,slot):null;
+    if (!record || !payment || record.saved) return;
     const file = input.files && input.files[0] ? input.files[0] : null;
-    record.payment_proof = file;
-    record.ocr_status = file ? 'reading' : '';
-    record.ocr_message = file ? 'Preparing screenshot…' : '';
+    payment.payment_proof = file;
+    payment.payment_enabled=Boolean(file)||payment.payment_enabled;
+    payment.ocr_status = file ? 'reading' : '';
+    payment.ocr_message = file ? 'Preparing screenshot…' : '';
+    record.active_payment_slot=slot;
     if (!file) {
       render();
       return;
     }
     render();
     try {
-      await readPaymentScreenshot(record, file);
+      await readPaymentScreenshot(record,payment,slot,file);
     } catch (error) {
       console.error('Payment screenshot OCR failed:', error);
-      record.ocr_status = 'error';
-      record.ocr_message = 'Automatic reading failed. The screenshot is still attached; enter the payment details manually.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Automatic reading failed. The screenshot is still attached; enter the payment details manually.';
     }
     render();
   }
