@@ -1195,8 +1195,9 @@
     const openId = params.get('open');
     const needsData = isListPage() || Boolean(editId) || Boolean(openId) || has('orderDialog');
     if (!needsData) return;
+    const sourceTable = params.get('scope')==='legacy' && TF.isManagement() ? 'v_legacy_orders_v1' : 'v_current_ops_orders_v1';
     const [orderRows, paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
-      fetchAllRows('v_daily_ops_orders_v16', '*', {
+      fetchAllRows(sourceTable, '*', {
         order: [
           { column: 'order_date', ascending: false },
           { column: 'created_at', ascending: false }
