@@ -56,16 +56,67 @@
 <div class="span-2 totals-panel"><div><span>Products</span><strong id="orderProductTotal">₱0</strong></div><div><span>Shipping</span><strong id="orderShippingTotal">₱0</strong></div><div><span>Grand total</span><strong id="orderExpectedTotal">₱0</strong></div></div>
 </div>
 </article>
-<article class="card perm-create-orders">
-<div class="card-head"><div><h3>Submit payment for verification</h3><p>Enter what the customer sent. The assigned account handler will confirm it after checking GCash.</p></div></div>
-<div class="card-body form-grid">
-<label>Actual payment date<input id="paymentDate" type="date"/></label>
-<label>Amount sent<input id="paymentAmount" min="0" step="0.01" type="number"/></label>
-<label>Payment method<select id="paymentMethod"><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
-<label>Claimed receiving account<select id="paymentAccount"></select></label>
-<label>Reference number<input id="paymentReference" placeholder="Required for GCash"/></label>
-<label>Payment proof<input accept="image/*,application/pdf" id="paymentProof" type="file"/><small class="field-help">Image screenshots are compressed automatically before upload to reduce storage use.</small></label>
-<div class="notice info span-2">Submitting does not count as cash collected and does not reserve inventory yet. Those happen only after verification.</div>
+<article class="card perm-create-orders new-order-payment-card">
+<div class="card-head"><div><h3>Submit partial payments for verification</h3><p>Add up to 5 separate transfers. Each payment keeps its own date, amount, GCash account, reference number, and proof.</p></div><span class="pill warn" id="newOrderPaymentCount">0/5 filled</span></div>
+<div class="card-body">
+  <div id="newOrderPaymentTabs" class="payment-slot-tabs">
+    <button type="button" class="payment-slot-tab active" data-new-payment-tab="1">Payment 1</button>
+    <button type="button" class="payment-slot-tab" data-new-payment-tab="2">Payment 2</button>
+    <button type="button" class="payment-slot-tab" data-new-payment-tab="3">Payment 3</button>
+    <button type="button" class="payment-slot-tab" data-new-payment-tab="4">Payment 4</button>
+    <button type="button" class="payment-slot-tab" data-new-payment-tab="5">Payment 5</button>
+  </div>
+  <div id="newOrderPaymentPanels">
+    <section class="new-order-payment-panel" data-new-payment-panel="1">
+      <div class="form-grid">
+        <label>Actual payment date<input id="paymentDate" type="date"/></label>
+        <label>Amount sent<input id="paymentAmount" min="0" step="0.01" type="number"/></label>
+        <label>Payment method<select id="paymentMethod"><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+        <label>Claimed receiving account<select id="paymentAccount"></select></label>
+        <label>Reference number<input id="paymentReference" placeholder="Required for GCash"/></label>
+        <label>Payment proof<input accept="image/*,application/pdf" id="paymentProof" type="file"/><small class="field-help">One proof for this transfer.</small></label>
+      </div>
+    </section>
+    <section class="new-order-payment-panel hidden" data-new-payment-panel="2">
+      <div class="form-grid">
+        <label>Actual payment date<input data-new-payment-date type="date"/></label>
+        <label>Amount sent<input data-new-payment-amount min="0" step="0.01" type="number" placeholder="0.00"/></label>
+        <label>Payment method<select data-new-payment-method><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+        <label>Claimed receiving account<select data-new-payment-account></select></label>
+        <label>Reference number<input data-new-payment-reference placeholder="Required for GCash"/></label>
+        <label>Payment proof<input accept="image/*,application/pdf" data-new-payment-proof type="file"/><small class="field-help">One proof for this transfer.</small></label>
+      </div>
+    </section><section class="new-order-payment-panel hidden" data-new-payment-panel="3">
+      <div class="form-grid">
+        <label>Actual payment date<input data-new-payment-date type="date"/></label>
+        <label>Amount sent<input data-new-payment-amount min="0" step="0.01" type="number" placeholder="0.00"/></label>
+        <label>Payment method<select data-new-payment-method><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+        <label>Claimed receiving account<select data-new-payment-account></select></label>
+        <label>Reference number<input data-new-payment-reference placeholder="Required for GCash"/></label>
+        <label>Payment proof<input accept="image/*,application/pdf" data-new-payment-proof type="file"/><small class="field-help">One proof for this transfer.</small></label>
+      </div>
+    </section><section class="new-order-payment-panel hidden" data-new-payment-panel="4">
+      <div class="form-grid">
+        <label>Actual payment date<input data-new-payment-date type="date"/></label>
+        <label>Amount sent<input data-new-payment-amount min="0" step="0.01" type="number" placeholder="0.00"/></label>
+        <label>Payment method<select data-new-payment-method><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+        <label>Claimed receiving account<select data-new-payment-account></select></label>
+        <label>Reference number<input data-new-payment-reference placeholder="Required for GCash"/></label>
+        <label>Payment proof<input accept="image/*,application/pdf" data-new-payment-proof type="file"/><small class="field-help">One proof for this transfer.</small></label>
+      </div>
+    </section><section class="new-order-payment-panel hidden" data-new-payment-panel="5">
+      <div class="form-grid">
+        <label>Actual payment date<input data-new-payment-date type="date"/></label>
+        <label>Amount sent<input data-new-payment-amount min="0" step="0.01" type="number" placeholder="0.00"/></label>
+        <label>Payment method<select data-new-payment-method><option value="gcash">GCash</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+        <label>Claimed receiving account<select data-new-payment-account></select></label>
+        <label>Reference number<input data-new-payment-reference placeholder="Required for GCash"/></label>
+        <label>Payment proof<input accept="image/*,application/pdf" data-new-payment-proof type="file"/><small class="field-help">One proof for this transfer.</small></label>
+      </div>
+    </section>
+  </div>
+  <div class="new-order-payment-summary" id="newOrderPaymentSummary"></div>
+  <div class="notice info">Submitting does not count as cash collected and does not reserve inventory yet. Every payment stays For Verification until the selected account handler confirms it.</div>
 </div>
 </article>
 </div>
