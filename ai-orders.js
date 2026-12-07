@@ -539,11 +539,14 @@
       return false;
     }
 
-    if (record.payment_enabled && record.payment_method === 'gcash' && record.payment_reference.trim()) {
-      await checkPaymentReferenceDuplicate(record);
-      if (record.duplicate_payment_refs.length) {
-        render();
-        return false;
+    const activePayments=activePaymentSlots(record);
+    for(const {state:payment} of activePayments){
+      if(payment.payment_method==='gcash' && String(payment.payment_reference||'').trim()){
+        await checkPaymentReferenceDuplicate(record,payment);
+        if((payment.duplicate_payment_refs||[]).length){
+          render();
+          return false;
+        }
       }
     }
 
@@ -556,9 +559,6 @@
         return false;
       }
     }
-
-    let proofPath = '';
-    if (record.payment_enabled && record.payment_proof) proofPath = await uploadProofFile(record.payment_proof);
 
     const order = {
       raw_order_form: record.raw,
@@ -583,24 +583,53 @@
       unit_price: TF.num(item.unit_price)
     }));
 
-    const payment = record.payment_enabled ? {
-      payment_date: record.payment_date || TF.today(),
-      amount: record.payment_amount_auto ? expectedTotal(record) : TF.num(record.payment_amount),
-      payment_method: record.payment_method,
-      cash_account_id: record.payment_account_id,
-      reference_number: record.payment_reference.trim(),
-      proof_storage_path: proofPath,
-      notes: null
-    } : null;
-
-    const result = record.payment_enabled
-      ? await TF.state.supa.rpc('create_order_with_payment_submission_v16', { p_order: order, p_items: orderItems, p_payment: payment })
-      : await TF.state.supa.rpc('create_daily_order_v14', { p_order: order, p_items: orderItems, p_payment: null, p_confirm_payment: false });
+    let result;
+    let remainingPayments=[];
+    if(activePayments.length){
+      const first=activePayments[0].state;
+      const proofPath=await uploadProofFile(first.payment_proof);
+      const payment={
+        payment_date:first.payment_date||TF.today(),
+        amount:first.payment_amount_auto?expectedTotal(record):TF.num(first.payment_amount),
+        payment_method:first.payment_method,
+        cash_account_id:first.payment_account_id,
+        reference_number:String(first.payment_reference||'').trim(),
+        proof_storage_path:proofPath,
+        notes:null
+      };
+      result=await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:orderItems,p_payment:payment});
+      remainingPayments=activePayments.slice(1);
+    }else{
+      result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:orderItems,p_payment:null,p_confirm_payment:false});
+    }
 
     if (result.error) throw result.error;
-    record.saved = true;
     record.saved_order_id = (result.data && result.data.order_id) || '';
     record.saved_order_number = (result.data && result.data.order_number) || '';
+    record.saved = true;
+
+    let extraSubmitted=0;
+    for(const {slot,state:payment} of remainingPayments){
+      try{
+        const proofPath=await uploadProofFile(payment.payment_proof);
+        const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
+          p_order_id:record.saved_order_id,
+          p_payment_date:payment.payment_date||TF.today(),
+          p_amount:TF.num(payment.payment_amount),
+          p_payment_method:payment.payment_method,
+          p_cash_account_id:payment.payment_account_id,
+          p_reference_number:String(payment.payment_reference||'').trim(),
+          p_proof_storage_path:proofPath,
+          p_notes:null
+        });
+        if(extra.error) throw extra.error;
+        extraSubmitted+=1;
+      }catch(error){
+        record.save_error=`${record.saved_order_number||'Order'} was created, but Payment ${slot} failed to submit: ${error.message||error}. Add that payment from Orders.`;
+        throw new Error(record.save_error);
+      }
+    }
+
     record.save_error = '';
     return true;
   }
@@ -950,12 +979,12 @@
     return normalizeIdentifier(value);
   }
 
-  async function checkPaymentReferenceDuplicate(record) {
-    const reference = normalizePaymentReference(record.payment_reference);
-    record.duplicate_payment_refs = [];
+  async function checkPaymentReferenceDuplicate(record,payment=record) {
+    const reference = normalizePaymentReference(payment.payment_reference);
+    payment.duplicate_payment_refs = [];
     if (!reference || reference.length < 6) return [];
 
-    record.duplicate_payment_checking = true;
+    payment.duplicate_payment_checking = true;
     try {
       // Narrow the lookup using the reference tail, then normalize client-side.
       // This avoids downloading the entire payments table as order volume grows.
@@ -969,13 +998,13 @@
       const matches = (result.data || []).filter((payment) =>
         normalizePaymentReference(payment.reference_number) === reference
       );
-      record.duplicate_payment_refs = matches;
+      payment.duplicate_payment_refs = matches;
       return matches;
     } catch (error) {
       console.warn('Payment reference duplicate check skipped:', error);
       return [];
     } finally {
-      record.duplicate_payment_checking = false;
+      payment.duplicate_payment_checking = false;
     }
   }
 
