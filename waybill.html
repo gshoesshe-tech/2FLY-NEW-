@@ -20,21 +20,20 @@
   <section class="workspace">
     <header class="topbar">
       <div>
-        <h2>Shipment Management</h2>
-        <p>J&amp;T parcels move from waybill → pickup → tracking → shipped. Internal shipment IDs are never customer tracking numbers.</p>
+        <h2>Shipment Management <span class="shipment-jnt-pill">J&amp;T Workflow</span></h2>
+        <p>Manage J&amp;T shipments from waybill creation to pickup, tracking, and invoicing.</p>
       </div>
       <div class="top-actions"><button id="refreshBtn" class="btn">Refresh</button></div>
     </header>
 
     <main class="page">
-      <section class="kpi-grid shipment-kpis">
-        <button class="kpi clickable danger" type="button" data-shipment-queue="needs_waybill"><span>Needs Waybill</span><strong id="shipNeedsWaybill">0</strong></button>
-        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_pickup"><span>Awaiting Pickup</span><strong id="shipAwaitingPickup">0</strong></button>
-        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_tracking"><span>Awaiting Tracking</span><strong id="shipAwaitingTracking">0</strong></button>
-        <button class="kpi clickable" type="button" data-shipment-queue="shipped"><span>Shipped</span><strong id="shipShipped">0</strong></button>
-        <button class="kpi clickable warn" type="button" data-shipment-queue="invoice_not_sent"><span>Invoice Not Sent</span><strong id="shipInvoiceMissing">0</strong></button>
-        <button class="kpi clickable" type="button" data-shipment-queue="delivered"><span>Delivered</span><strong id="shipDelivered">0</strong></button>
-        <button class="kpi clickable danger" type="button" data-shipment-queue="overdue"><span>Overdue</span><strong id="shipOverdue">0</strong></button>
+      <section class="kpi-grid shipment-kpis shipment-kpis-v2">
+        <button class="kpi clickable" type="button" data-shipment-queue="all"><span>Total Shipments</span><strong id="shipTotal">0</strong><small>All J&amp;T parcels</small></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="needs_waybill"><span>Needs Waybill</span><strong id="shipNeedsWaybill">0</strong><small>Ready for waybill creation</small></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_pickup"><span>Awaiting Pickup</span><strong id="shipAwaitingPickup">0</strong><small>Waybill created</small></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="awaiting_tracking"><span>Awaiting Tracking</span><strong id="shipAwaitingTracking">0</strong><small>Picked up by J&amp;T</small></button>
+        <button class="kpi clickable" type="button" data-shipment-queue="invoice_not_sent"><span>Invoice Not Sent</span><strong id="shipInvoiceMissing">0</strong><small>Shipment done, invoice pending</small></button>
+        <span class="hidden" id="shipShipped">0</span><span class="hidden" id="shipDelivered">0</span><span class="hidden" id="shipOverdue">0</span>
       </section>
 
       <article class="card">
@@ -42,14 +41,14 @@
           <label>Universal search<input id="shipmentSearch" placeholder="Customer, phone, order #, shipment ID, J&T order #, tracking"></label>
           <label>Queue
             <select id="shipmentQueue">
-              <option value="needs_waybill">Needs Waybill</option>
+              <option value="all">All Queues</option><option value="needs_waybill">Needs Waybill</option>
               <option value="awaiting_pickup">Awaiting Pickup</option>
               <option value="awaiting_tracking">Awaiting Tracking</option>
               <option value="shipped">Shipped</option>
               <option value="invoice_not_sent">Invoice Not Sent</option>
               <option value="delivered">Delivered</option>
               <option value="overdue">Overdue</option>
-              <option value="all">All Shipments</option>
+              
             </select>
           </label>
           <label>Order date from<input id="shipmentDateStart" type="date"></label>
@@ -74,10 +73,8 @@
             <button id="bulkInvoiceBtn" class="btn small" type="button">Mark Invoice Sent</button>
           </div>
         </div>
-        <div class="waybill-layout">
-          <div class="waybill-table-pane"><div class="waybill-table-wrap" id="shipmentTable"></div></div>
-          <aside class="waybill-side-panel" id="shipmentPanel"><div class="waybill-panel-empty">Select a parcel to manage it.</div></aside>
-        </div>
+        <div id="shipmentTable" class="shipment-stage-board"></div>
+        <aside class="shipment-detail-drawer hidden" id="shipmentPanel"><div class="waybill-panel-empty">Select a parcel to view details.</div></aside>
       </article>
     </main>
   </section>
