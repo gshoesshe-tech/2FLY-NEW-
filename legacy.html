@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Legacy Archive | 2FLY Staff</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./legacy.js"></script>
+</head>
+<body data-page="legacy" data-required-role="management">
+<div id="toast" class="toast"></div>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="side-brand"><div class="logo small">2F</div><div><strong>2FLY Daily Ops</strong><span>Orders • Stock • Tracking</span></div></div>
+    <nav></nav>
+    <div class="side-user"><span id="userEmail">—</span><strong id="userRole">—</strong><button id="logoutBtn" class="btn ghost">Log out</button></div>
+  </aside>
+
+  <section class="workspace">
+    <header class="topbar">
+      <div><h2>Legacy Archive</h2><p>Old records are kept here for reference. Only carry over orders that genuinely still need work.</p></div>
+      <div class="top-actions"><a class="btn" href="./orderpage.html">Current Orders</a><button id="refreshBtn" class="btn">Refresh</button></div>
+    </header>
+
+    <main class="page">
+      <article class="legacy-clean-start">
+        <div><span class="ops-scope-pill">CLEAN START</span><strong>Current Ops starts Dec 8, 2026</strong><small>Older records stay archived unless you explicitly carry them over.</small></div>
+        <a href="./orderpage.html" class="btn primary">Open Current Ops</a>
+      </article>
+
+      <section class="legacy-kpis">
+        <article><span>Legacy Total</span><strong id="legacyTotalCount">0</strong><small>Preserved historical orders</small></article>
+        <article class="warn"><span>Needs Review</span><strong id="legacyReviewCount">0</strong><small>Old records with active-looking status</small></article>
+        <article><span>Ready to Ship</span><strong id="legacyReadyShipCount">0</strong><small>Old records still marked packed</small></article>
+        <article><span>Carried Over</span><strong id="legacyCarryCount">0</strong><small>Older orders manually returned to Current Ops</small></article>
+      </section>
+
+      <div class="legacy-tabs">
+        <button type="button" class="legacy-tab active" data-legacy-tab="review">Needs Review</button>
+        <button type="button" class="legacy-tab" data-legacy-tab="all">All Legacy</button>
+        <button type="button" class="legacy-tab" data-legacy-tab="carried">Carried Over</button>
+      </div>
+
+      <article class="card">
+        <div class="card-body legacy-filter-bar">
+          <label class="legacy-search">Search<input id="legacySearch" placeholder="Order #, customer, phone, tracking"></label>
+          <label>Status
+            <select id="legacyStatus">
+              <option value="all">All Statuses</option>
+              <option value="draft">Awaiting Payment</option>
+              <option value="payment_review">Payment Review</option>
+              <option value="confirmed">Confirmed / Paid</option>
+              <option value="packing">Packing</option>
+              <option value="ready_to_ship">Ready to Ship</option>
+              <option value="shipped">Shipped</option>
+              <option value="delivered">Delivered</option>
+              <option value="cancelled">Cancelled / Refunded</option>
+            </select>
+          </label>
+          <label>Sort
+            <select id="legacySort">
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+            </select>
+          </label>
+          <button id="legacyClear" class="btn" type="button">Clear</button>
+        </div>
+      </article>
+
+      <div id="legacyBulkBar" class="legacy-bulk-bar hidden">
+        <div><strong id="legacySelectedCount">0 selected</strong><small id="legacyBulkHint">Move only genuine unfinished orders into Current Ops.</small></div>
+        <button id="legacyClearSelection" class="btn" type="button">Clear</button>
+        <button id="legacyBulkAction" class="btn primary" type="button">Carry Over Selected</button>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div><h3 id="legacyListTitle">Legacy orders needing review</h3><p id="legacyListSubtitle">These statuses may be stale. Leave them archived unless the order genuinely still needs work.</p></div>
+          <span id="legacyResultCount" class="pill">0 records</span>
+        </div>
+        <div id="legacyList"></div>
+      </article>
+    </main>
+  </section>
+</div>
+</body>
+</html>
