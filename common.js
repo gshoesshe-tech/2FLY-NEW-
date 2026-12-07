@@ -218,6 +218,7 @@
       ['packing', './packing.html', 'Packing Queue <span class="nav-count" data-packing-nav-count>0</span>', can('edit_orders') || isManagement()],
       ['waybill', './waybill.html', 'Shipment Management', can('update_tracking') || can('edit_orders') || isManagement()],
       ['notebook', './notebook.html', 'Notebook Records', can('edit_orders') || can('update_tracking') || isManagement()],
+      ['legacy', './legacy.html', 'Legacy Archive', isManagement()],
       ['todo', './todo.html', 'To Do', true],
       ['tracking', './tracking.html', 'Tracking & Updates', can('update_tracking') || isManagement()],
       ['inventory', './inventory.html', 'Inventory', true],
@@ -235,7 +236,7 @@
     if (!badge || !(can('edit_orders') || isManagement())) return;
     try {
       const result = await state.supa
-        .from('v_daily_ops_orders_v16')
+        .from('v_current_ops_orders_v1')
         .select('id', { count: 'exact', head: true })
         .in('status', ['confirmed', 'ready_to_pack', 'packing']);
       if (result.error) throw result.error;
@@ -393,9 +394,22 @@
     });
   }
 
+  function buildOpsScopeBanner() {
+    const page=document.body.dataset.page||'';
+    if(!['dashboard','orders','payments','packing','waybill','notebook','tracking','todo'].includes(page)) return;
+    if(document.querySelector('.ops-scope-banner')) return;
+    const topbar=document.querySelector('.topbar');
+    if(!topbar) return;
+    const banner=document.createElement('div');
+    banner.className='ops-scope-banner';
+    banner.innerHTML=`<div><span class="ops-scope-pill">CURRENT OPS</span><strong>Clean queue</strong><small>Older records are hidden from daily work so staff can focus on active orders.</small></div>${isManagement()?'<a href="./legacy.html">Open Legacy Archive</a>':''}`;
+    topbar.insertAdjacentElement('afterend',banner);
+  }
+
   function initShell() {
     buildNavigation();
     buildMobileShell();
+    buildOpsScopeBanner();
     if ($('userEmail')) $('userEmail').textContent = state.profile.full_name || state.profile.email || state.session.user.email || '—';
     if ($('userRole')) $('userRole').textContent = String(state.role).toUpperCase();
     const active = document.body.dataset.page;
