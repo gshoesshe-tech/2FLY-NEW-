@@ -971,6 +971,51 @@
     TF.$('bulkSelectedCount').textContent = `${count} selected`;
   }
 
+  function mobileOrderCard(order) {
+    const paid=['paid','overpaid'].includes(order.payment_status);
+    const paymentLabel=TF.num(order.pending_payment_count)>0
+      ? '<span class="mobile-chip payment-review">For Verification</span>'
+      : `<span class="mobile-chip ${paid?'paid':order.payment_status==='partial'?'partial':'unpaid'}">${TF.esc(TF.statusLabel(order.payment_status))}</span>`;
+
+    return `<article class="mobile-order-card ${isHeldOrder(order)?'is-held':''}" data-open-row="${order.id}">
+      <div class="mobile-order-card-head">
+        <div>
+          <strong class="mobile-order-number">${TF.esc(order.order_number)}</strong>
+          <small>${TF.formatDate(order.order_date)} · ${TF.esc(orderAge(order))}</small>
+        </div>
+        <strong class="mobile-order-total">${TF.money(order.total_due)}</strong>
+      </div>
+
+      <div class="mobile-order-customer">
+        <div class="mobile-avatar">${TF.esc((order.customer_name||'?').slice(0,1).toUpperCase())}</div>
+        <div><strong>${TF.esc(order.customer_name||'—')}</strong><small>${TF.esc(order.phone||'No phone')}</small></div>
+        <button class="mobile-details-chevron" type="button" data-action="view" data-id="${order.id}" aria-label="View order">›</button>
+      </div>
+
+      <div class="mobile-order-chips">
+        ${fulfillmentBadge(order)}
+        ${workflowStatusPill(order)}
+        ${paymentLabel}
+        ${isDelayedOrder(order)?'<span class="mobile-chip delayed">Delayed</span>':''}
+        ${isLateInputOrder(order)?'<span class="mobile-chip late">Late Input</span>':''}
+      </div>
+
+      <div class="mobile-order-stats">
+        <div><span>Items</span><strong>${TF.num(order.total_quantity).toLocaleString()} pcs</strong></div>
+        <div><span>Paid</span><strong>${TF.money(order.verified_total_paid)}</strong></div>
+        <div><span>Balance</span><strong>${TF.money(order.remaining_balance)}</strong></div>
+      </div>
+
+      <section class="mobile-next-action">
+        <div><span>Next Action</span><small>${isHeldOrder(order)?'This order needs attention before continuing.':'Tap once to move this order to the next workflow step.'}</small></div>
+        ${primaryOrderAction(order)}
+      </section>
+
+      ${secondaryWorkflowActions(order)}
+      <button class="mobile-open-details" type="button" data-action="view" data-id="${order.id}">View complete order details</button>
+    </article>`;
+  }
+
   function renderOrders() {
     if (!isListPage()) return;
     refreshWorkflowTabs();
@@ -979,6 +1024,9 @@
     TF.$('orderResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
     TF.$('ordersTable').innerHTML = `
+      <div class="mobile-order-list">
+        ${rows.map(mobileOrderCard).join('') || '<div class="empty">No orders found.</div>'}
+      </div>
       <table class="orders-clean-table simple-orders-table">
         <colgroup>
           <col class="col-select"><col class="col-order"><col class="col-customer"><col class="col-fulfillment"><col class="col-status"><col class="col-payment"><col class="col-items"><col class="col-total"><col class="col-tracking"><col class="col-date"><col class="col-actions">
@@ -1590,7 +1638,7 @@ Thank you for ordering!`
       }
       return;
     }
-    const row = event.target.closest('tr[data-open-row]');
+    const row = event.target.closest('[data-open-row]');
     if (row && !event.target.closest('a,button,input,select,textarea,details,summary')) {
       await openOrder(row.dataset.openRow);
     }
