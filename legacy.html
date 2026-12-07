@@ -70,8 +70,14 @@
         </div>
       </article>
 
+      <article class="card"><div class="card-body"><strong>Historical status correction</strong><p>Confirm the actual courier/customer status, then use Quick Update or select up to 100 orders. Corrections stay in Legacy and do not change payments, shipment dates or the active workflow. Undo a correction before carrying an unfinished order over.</p></div></article>
       <div id="legacyBulkBar" class="legacy-bulk-bar hidden">
         <div><strong id="legacySelectedCount">0 selected</strong><small id="legacyBulkHint">Move only genuine unfinished orders into Current Ops.</small></div>
+        <div id="legacyCorrectionControls">
+          <label>Historical status<select id="legacyCorrectionStatus"><option value="delivered">Delivered</option><option value="shipped">Shipped</option><option value="cancelled">Cancelled</option></select></label>
+          <button id="legacyBulkCorrect" class="btn primary" type="button">Update Selected Status</button>
+          <button id="legacyBulkUndo" class="btn" type="button">Undo Selected Corrections</button>
+        </div>
         <button id="legacyClearSelection" class="btn" type="button">Clear</button>
         <button id="legacyBulkAction" class="btn primary" type="button">Carry Over Selected</button>
       </div>
@@ -86,5 +92,10 @@
     </main>
   </section>
 </div>
+<dialog id="legacyHistoryDialog" class="card" style="max-width:min(640px,90vw);max-height:80vh;overflow:auto;padding:20px">
+  <h3>Historical correction history</h3>
+  <div id="legacyHistoryContent" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
+  <button id="legacyHistoryClose" class="btn" type="button">Close</button>
+</dialog>
 </body>
 </html>
