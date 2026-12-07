@@ -157,11 +157,16 @@
       packing:rows.filter(o=>queueStage(o)==='packing'),
       hold:rows.filter(o=>queueStage(o)==='hold')
     };
-    TF.$('packingTable').innerHTML =
-      renderColumn('unlisted','Not Listed','Not yet written in the preparing notebook.',groups.unlisted,'neutral') +
-      renderColumn('needs','Ready to Pack','Listed and ready for packing.',groups.needs,'ready') +
-      renderColumn('packing','Packing','Currently being packed. Mark packed when done.',groups.packing,'active') +
-      renderColumn('hold','Needs Attention','Orders on hold or needing review.',groups.hold,'danger');
+    const selectedStage=TF.$('packingStage').value;
+    const columns={
+      unlisted:renderColumn('unlisted','Not Listed','Not yet written in the preparing notebook.',groups.unlisted,'neutral'),
+      needs:renderColumn('needs','Ready to Pack','Listed and ready for packing.',groups.needs,'ready'),
+      packing:renderColumn('packing','Packing','Currently being packed. Mark packed when done.',groups.packing,'active'),
+      hold:renderColumn('hold','Needs Attention','Orders on hold or needing review.',groups.hold,'danger')
+    };
+    TF.$('packingTable').innerHTML = selectedStage==='all'
+      ? columns.unlisted+columns.needs+columns.packing+columns.hold
+      : (columns[selectedStage]||'');
   }
 
   async function loadPackingOwners() {
