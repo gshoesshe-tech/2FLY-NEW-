@@ -15,6 +15,15 @@
   if(accounts.some(a=>a.account_id===value))$('statementAccount').value=value;
   $('statementAccounts').innerHTML=accounts.map(a=>'<article class="kpi"><span>'+TF.esc(a.account_name)+'</span><strong>'+Number(a.stored_count||0).toLocaleString()+'</strong><small>'+TF.esc(a.configured?'Wallet ending '+a.wallet_last4:'Wallet not configured')+'</small><small>'+TF.esc(a.last_transaction?'Latest validated transaction: '+a.last_transaction.replace('T',' '):'No statement imported')+'</small></article>').join('')||'<p>No permitted GCash accounts.</p>';
  }
+ async function refreshHistory(){
+  const a=selected(), target=$('statementHistory');
+  if(!target)return;
+  if(!a){target.textContent='Select an account to see recent imports.';return;}
+  const id=a.account_id;target.textContent='Loading import history…';
+  const rows=await rpc('statement_recent_imports_v1',{p_account:id})||[];
+  if(selected()?.account_id!==id)return;
+  target.innerHTML=rows.map(r=>'<div class="simple-line"><div><strong>'+TF.esc(TF.formatDateTime(r.imported_at))+' · '+TF.esc(r.source_type.toUpperCase())+'</strong><br><small>'+TF.esc(r.imported_by_name)+' · '+TF.esc((r.first_at||'').replace('T',' ')+' → '+(r.last_at||'').replace('T',' '))+'</small></div><span>'+Number(r.inserted_count)+' new / '+Number(r.parsed_count)+' parsed · '+Number(r.invalid_count)+' excluded</span></div>').join('')||'<p class="muted">No statement imports yet.</p>';
+ }
  async function run(button,fn){if(busy)return;busy=true;TF.setLoading(button,true,'Working…');try{await fn();}catch(e){message(e.message||String(e));TF.toast(e.message||String(e),true);}finally{busy=false;TF.setLoading(button,false);}}
  async function readPdf(){
   const file=$('statementFile').files[0];if(!file)throw Error('Select a PDF first');
@@ -59,12 +68,12 @@
   const r=await rpc('statement_import_v1',{...args,p_save:true,p_accept_issues:true});
   $('statementText').value='';$('statementFile').value='';$('statementPassword').value='';pdfExtracted=false;invalidate();
   message(r.inserted+' new transactions saved; '+r.duplicates+' already stored; '+r.invalid+' excluded. No customer payments confirmed.');
-  await refreshAccounts();window.dispatchEvent(new CustomEvent('twofly:refresh'));
+  await refreshAccounts();await refreshHistory();window.dispatchEvent(new CustomEvent('twofly:refresh'));
  }
  TF.ready.then(async()=>{
   if(!$('statementPanel')||!TF.can('confirm_payments'))return;
   $('statementMethod').addEventListener('change',setMethod);
-  $('statementAccount').addEventListener('change',invalidate);
+  $('statementAccount').addEventListener('change',()=>{invalidate();refreshHistory().catch(e=>message(e.message));});
   $('statementFile').addEventListener('change',()=>{pdfExtracted=false;$('statementText').value='';invalidate();});
   $('statementText').addEventListener('input',()=>{pdfExtracted=false;invalidate();});
   $('statementAttest').addEventListener('change',()=>$('statementSave').disabled=!$('statementAttest').checked||!preview);
@@ -78,7 +87,7 @@
   $('statementExtract').addEventListener('click',()=>run($('statementExtract'),readPdf));
   $('statementPreview').addEventListener('click',()=>run($('statementPreview'),previewImport));
   $('statementSave').addEventListener('click',()=>run($('statementSave'),saveImport));
-  $('statementRefresh').addEventListener('click',()=>run($('statementRefresh'),async()=>{await refreshAccounts();window.dispatchEvent(new CustomEvent('twofly:refresh'));}));
-  setMethod();await refreshAccounts();
+  $('statementRefresh').addEventListener('click',()=>run($('statementRefresh'),async()=>{await refreshAccounts();await refreshHistory();window.dispatchEvent(new CustomEvent('twofly:refresh'));}));
+  setMethod();await refreshAccounts();await refreshHistory();
  }).catch(e=>message('Statement verification unavailable: '+(e.message||e)));
 })();
