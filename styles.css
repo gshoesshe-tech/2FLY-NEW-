@@ -1483,3 +1483,17 @@ body[data-page="orders"] .order-filter-panel{grid-template-columns:repeat(5,minm
   .notebook-mobile-grid{grid-template-columns:1fr 1fr}
   .notebook-mobile-grid>div:last-child{grid-column:1/-1}
 }
+
+.notebook-load-more{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  padding:12px;
+  border-top:1px solid #27323f;
+}
+.notebook-load-more small{color:var(--muted);font-size:9px}
+@media(max-width:820px){
+  .notebook-load-more{flex-direction:column;padding:10px}
+  .notebook-load-more .btn{width:100%}
+}
