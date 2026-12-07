@@ -41,7 +41,7 @@ begin
   return next;
  end loop;
  if previous is null or previous<>replace(final_balance[1],',','')::numeric then raise exception 'Last transaction balance does not match the ending balance. Re-export the full statement.';end if;
-end $;
+end $$;
 
 
 -- One incoming reference cannot be claimed by two statement-assisted confirmations.
