@@ -153,6 +153,8 @@
 
   function fillBase() {
     if (has('paymentAccount')) TF.$('paymentAccount').innerHTML = TF.accountOptions(true);
+    document.querySelectorAll('[data-new-payment-account]').forEach((select)=>{ select.innerHTML=TF.accountOptions(true); });
+    document.querySelectorAll('[data-new-payment-date]').forEach((input)=>{ input.value=TF.today(); });
     if (has('addPaymentAccount')) TF.$('addPaymentAccount').innerHTML = TF.accountOptions(true);
     if (has('orderDate')) TF.$('orderDate').value = TF.today();
     if (has('paymentDate')) TF.$('paymentDate').value = TF.today();
@@ -355,6 +357,7 @@
       if (!current || Math.abs(current - lastExpected) < 0.02) TF.$('paymentAmount').value = expected.toFixed(2);
     }
     lastExpected = expected;
+    refreshNewOrderPaymentSummary();
   }
 
   async function compressPaymentProof(file) {
@@ -440,6 +443,53 @@
     return window.confirm(`Possible duplicate order found:\n\n${list}\n\nSave this order anyway?`);
   }
 
+  function activateNewOrderPaymentTab(slot){
+    document.querySelectorAll('[data-new-payment-tab]').forEach((button)=>button.classList.toggle('active',Number(button.dataset.newPaymentTab)===slot));
+    document.querySelectorAll('[data-new-payment-panel]').forEach((panel)=>panel.classList.toggle('hidden',Number(panel.dataset.newPaymentPanel)!==slot));
+  }
+
+  function newOrderPaymentSlot(slot){
+    if(slot===1){
+      return {
+        slot,
+        date:TF.$('paymentDate')?.value||TF.today(),
+        amount:TF.num(TF.$('paymentAmount')?.value),
+        method:TF.$('paymentMethod')?.value||'gcash',
+        account:TF.$('paymentAccount')?.value||'',
+        reference:TF.$('paymentReference')?.value.trim()||'',
+        proofInput:TF.$('paymentProof')
+      };
+    }
+    const panel=document.querySelector(`[data-new-payment-panel="${slot}"]`);
+    if(!panel) return null;
+    return {
+      slot,
+      date:panel.querySelector('[data-new-payment-date]')?.value||TF.today(),
+      amount:TF.num(panel.querySelector('[data-new-payment-amount]')?.value),
+      method:panel.querySelector('[data-new-payment-method]')?.value||'gcash',
+      account:panel.querySelector('[data-new-payment-account]')?.value||'',
+      reference:panel.querySelector('[data-new-payment-reference]')?.value.trim()||'',
+      proofInput:panel.querySelector('[data-new-payment-proof]')
+    };
+  }
+
+  function newOrderFilledPayments(){
+    return [1,2,3,4,5].map(newOrderPaymentSlot).filter((slot)=>slot&&(
+      slot.amount>0||slot.account||slot.reference||slot.proofInput?.files?.length
+    ));
+  }
+
+  function refreshNewOrderPaymentSummary(){
+    if(!has('newOrderPaymentSummary')) return;
+    const rows=newOrderFilledPayments();
+    const total=rows.reduce((sum,row)=>sum+TF.num(row.amount),0);
+    TF.$('newOrderPaymentCount').textContent=`${rows.length}/5 filled`;
+    TF.$('newOrderPaymentSummary').innerHTML=
+      `<div><span>Order total</span><strong>${TF.money(productTotal()+shippingFee())}</strong></div>`+
+      `<div><span>Payments entered</span><strong>${TF.money(total)}</strong></div>`+
+      `<div><span>Remaining after entered payments</span><strong>${TF.money(Math.max(productTotal()+shippingFee()-total,0))}</strong></div>`;
+  }
+
   function validatePaymentSubmission(method, accountId, reference, proofFile, amount) {
     if (TF.num(amount) <= 0) throw new Error('Enter the amount sent.');
     if (!accountId) throw new Error('Select the account where the customer says the payment entered.');
@@ -452,18 +502,13 @@
     TF.setLoading(button, true, submitPayment ? 'Submitting…' : 'Saving…');
     try {
       validateItems();
-      const amount = TF.num(TF.$('paymentAmount').value);
-      if (submitPayment) validatePaymentSubmission(
-        TF.$('paymentMethod').value,
-        TF.$('paymentAccount').value,
-        TF.$('paymentReference').value,
-        TF.$('paymentProof').files?.[0],
-        amount
-      );
+      const paymentSlots = submitPayment ? newOrderFilledPayments() : [];
+      if (submitPayment && !paymentSlots.length) throw new Error('Fill at least one payment tab first.');
+      if (paymentSlots.length > 5) throw new Error('Maximum 5 payment records per order.');
+      for(const slot of paymentSlots) validatePaymentSubmission(slot.method,slot.account,slot.reference,slot.proofInput?.files?.[0],slot.amount);
       const raw = TF.$('orderPaste').value.trim();
       const fingerprint = raw ? await TF.sha256(raw) : await TF.sha256(JSON.stringify({ phone: TF.$('orderPhone').value, date: TF.$('orderDate').value, items: parsedItems, total: productTotal() + shippingFee() }));
       if (!(await duplicateWarning(fingerprint))) return;
-      const proof = submitPayment ? await uploadProof(TF.$('paymentProof')) : '';
       const order = {
         raw_order_form: raw,
         form_fingerprint: fingerprint,
@@ -485,27 +530,72 @@
         quantity: TF.num(item.quantity),
         unit_price: TF.num(item.unit_price)
       }));
-      const payment = submitPayment ? {
-        payment_date: TF.$('paymentDate').value || TF.today(),
-        amount,
-        payment_method: TF.$('paymentMethod').value,
-        cash_account_id: TF.$('paymentAccount').value,
-        reference_number: TF.$('paymentReference').value.trim(),
-        proof_storage_path: proof,
-        notes: null
-      } : null;
-      const result = submitPayment
-        ? await TF.state.supa.rpc('create_order_with_payment_submission_v16', { p_order: order, p_items: items, p_payment: payment })
-        : await TF.state.supa.rpc('create_daily_order_v14', { p_order: order, p_items: items, p_payment: null, p_confirm_payment: false });
-      if (result.error) throw result.error;
-      TF.toast(submitPayment ? 'Order saved and payment sent for verification' : 'Order saved as Awaiting Payment');
-      const savedOrderId = result.data?.order_id || '';
-      const savedOrderNumber = result.data?.order_number || '';
+      let result;
+      let savedOrderId='';
+      let savedOrderNumber='';
+      let submittedCount=0;
+      let paymentErrors=[];
+
+      if(submitPayment){
+        const first=paymentSlots[0];
+        const firstProof=await uploadProof(first.proofInput);
+        const firstPayment={
+          payment_date:first.date||TF.today(),
+          amount:TF.num(first.amount),
+          payment_method:first.method,
+          cash_account_id:first.account,
+          reference_number:first.reference,
+          proof_storage_path:firstProof,
+          notes:null
+        };
+        result=await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:items,p_payment:firstPayment});
+        if(result.error) throw result.error;
+        savedOrderId=result.data?.order_id||'';
+        savedOrderNumber=result.data?.order_number||'';
+        submittedCount=1;
+
+        for(const slot of paymentSlots.slice(1)){
+          try{
+            const proofPath=await uploadProof(slot.proofInput);
+            const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
+              p_order_id:savedOrderId,
+              p_payment_date:slot.date||TF.today(),
+              p_amount:TF.num(slot.amount),
+              p_payment_method:slot.method,
+              p_cash_account_id:slot.account,
+              p_reference_number:slot.reference,
+              p_proof_storage_path:proofPath,
+              p_notes:null
+            });
+            if(extra.error) throw extra.error;
+            submittedCount+=1;
+          }catch(error){
+            paymentErrors.push(`Payment ${slot.slot}: ${error.message||error}`);
+          }
+        }
+        if(paymentErrors.length){
+          console.warn('Some New Order payments were not submitted',paymentErrors);
+          TF.toast(`Order saved. ${submittedCount} payment(s) submitted; ${paymentErrors.length} need manual retry from Orders.`,true);
+        }
+      }else{
+        result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:items,p_payment:null,p_confirm_payment:false});
+        if(result.error) throw result.error;
+        savedOrderId=result.data?.order_id||'';
+        savedOrderNumber=result.data?.order_number||'';
+      }
+      if(submitPayment){
+        if(paymentErrors.length) TF.toast(`Order saved. ${submittedCount} payment(s) submitted; ${paymentErrors.length} need manual retry from Orders.`,true);
+        else TF.toast(`Order saved and ${submittedCount} payment${submittedCount===1?'':'s'} sent for verification`);
+      }else{
+        TF.toast('Order saved as Awaiting Payment');
+      }
       resetForm();
       if (has('orderSaveSuccess')) {
         TF.$('orderEntry').classList.add('hidden');
         TF.$('orderSaveSuccess').classList.remove('hidden');
-        TF.$('savedOrderMessage').textContent = savedOrderNumber ? `${savedOrderNumber} is now recorded.` : 'The order is now recorded.';
+        TF.$('savedOrderMessage').textContent = savedOrderNumber
+          ? `${savedOrderNumber} is now recorded.${paymentErrors.length ? ' Some extra payment tabs need to be retried from Orders.' : ''}`
+          : 'The order is now recorded.';
         TF.$('viewSavedOrderBtn').href = savedOrderId ? `./orderpage.html?open=${encodeURIComponent(savedOrderId)}` : './orderpage.html';
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
@@ -527,6 +617,13 @@
     parsedItems = [];
     ['orderPaste', 'orderCustomer', 'orderPhone', 'orderFacebook', 'orderAddress', 'orderNotes', 'paymentReference'].forEach((id) => { TF.$(id).value = ''; });
     TF.$('paymentProof').value = '';
+    document.querySelectorAll('[data-new-payment-panel]').forEach((panel)=>{
+      if(panel.dataset.newPaymentPanel==='1') return;
+      panel.querySelectorAll('input').forEach((input)=>{ if(input.type==='date') input.value=TF.today(); else input.value=''; });
+      panel.querySelectorAll('select').forEach((select)=>{ if(select.hasAttribute('data-new-payment-method')) select.value='gcash'; else select.value=''; });
+    });
+    if(has('newOrderPaymentTabs')) activateNewOrderPaymentTab(1);
+    refreshNewOrderPaymentSummary();
     TF.$('orderDate').value = TF.today();
     TF.$('paymentDate').value = TF.today();
     TF.$('orderType').value = 'regular';
@@ -541,6 +638,7 @@
     TF.$('saveSubmitBtn').classList.toggle('hidden', !TF.can('create_orders'));
     TF.$('saveEditBtn').classList.add('hidden');
     ['paymentDate', 'paymentAmount', 'paymentMethod', 'paymentAccount', 'paymentReference', 'paymentProof', 'orderDate'].forEach((id) => { TF.$(id).disabled = false; });
+    document.querySelectorAll('[data-new-payment-panel] input,[data-new-payment-panel] select').forEach((el)=>{el.disabled=false;});
     renderItems();
     updateConditions();
   }
@@ -582,6 +680,7 @@
     TF.$('saveSubmitBtn').classList.add('hidden');
     TF.$('saveEditBtn').classList.remove('hidden');
     ['paymentDate', 'paymentAmount', 'paymentMethod', 'paymentAccount', 'paymentReference', 'paymentProof'].forEach((id) => { TF.$(id).disabled = true; });
+    document.querySelectorAll('[data-new-payment-panel] input,[data-new-payment-panel] select').forEach((el)=>{el.disabled=true;});
     renderItems();
     updateConditions();
     if (has('orderDialog') && TF.$('orderDialog').open) TF.$('orderDialog').close();
@@ -971,6 +1070,51 @@
     TF.$('bulkSelectedCount').textContent = `${count} selected`;
   }
 
+  function mobileOrderCard(order) {
+    const paid=['paid','overpaid'].includes(order.payment_status);
+    const paymentLabel=TF.num(order.pending_payment_count)>0
+      ? '<span class="mobile-chip payment-review">For Verification</span>'
+      : `<span class="mobile-chip ${paid?'paid':order.payment_status==='partial'?'partial':'unpaid'}">${TF.esc(TF.statusLabel(order.payment_status))}</span>`;
+
+    return `<article class="mobile-order-card ${isHeldOrder(order)?'is-held':''}" data-open-row="${order.id}">
+      <div class="mobile-order-card-head">
+        <div>
+          <strong class="mobile-order-number">${TF.esc(order.order_number)}</strong>
+          <small>${TF.formatDate(order.order_date)} · ${TF.esc(orderAge(order))}</small>
+        </div>
+        <strong class="mobile-order-total">${TF.money(order.total_due)}</strong>
+      </div>
+
+      <div class="mobile-order-customer">
+        <div class="mobile-avatar">${TF.esc((order.customer_name||'?').slice(0,1).toUpperCase())}</div>
+        <div><strong>${TF.esc(order.customer_name||'—')}</strong><small>${TF.esc(order.phone||'No phone')}</small></div>
+        <button class="mobile-details-chevron" type="button" data-action="view" data-id="${order.id}" aria-label="View order">›</button>
+      </div>
+
+      <div class="mobile-order-chips">
+        ${fulfillmentBadge(order)}
+        ${workflowStatusPill(order)}
+        ${paymentLabel}
+        ${isDelayedOrder(order)?'<span class="mobile-chip delayed">Delayed</span>':''}
+        ${isLateInputOrder(order)?'<span class="mobile-chip late">Late Input</span>':''}
+      </div>
+
+      <div class="mobile-order-stats">
+        <div><span>Items</span><strong>${TF.num(order.total_quantity).toLocaleString()} pcs</strong></div>
+        <div><span>Paid</span><strong>${TF.money(order.verified_total_paid)}</strong></div>
+        <div><span>Balance</span><strong>${TF.money(order.remaining_balance)}</strong></div>
+      </div>
+
+      <section class="mobile-next-action">
+        <div><span>Next Action</span><small>${isHeldOrder(order)?'This order needs attention before continuing.':'Tap once to move this order to the next workflow step.'}</small></div>
+        ${primaryOrderAction(order)}
+      </section>
+
+      ${secondaryWorkflowActions(order)}
+      <button class="mobile-open-details" type="button" data-action="view" data-id="${order.id}">View complete order details</button>
+    </article>`;
+  }
+
   function renderOrders() {
     if (!isListPage()) return;
     refreshWorkflowTabs();
@@ -979,6 +1123,9 @@
     TF.$('orderResultCount').textContent = `${rows.length.toLocaleString()} order${rows.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
     TF.$('ordersTable').innerHTML = `
+      <div class="mobile-order-list">
+        ${rows.map(mobileOrderCard).join('') || '<div class="empty">No orders found.</div>'}
+      </div>
       <table class="orders-clean-table simple-orders-table">
         <colgroup>
           <col class="col-select"><col class="col-order"><col class="col-customer"><col class="col-fulfillment"><col class="col-status"><col class="col-payment"><col class="col-items"><col class="col-total"><col class="col-tracking"><col class="col-date"><col class="col-actions">
@@ -1590,7 +1737,7 @@ Thank you for ordering!`
       }
       return;
     }
-    const row = event.target.closest('tr[data-open-row]');
+    const row = event.target.closest('[data-open-row]');
     if (row && !event.target.closest('a,button,input,select,textarea,details,summary')) {
       await openOrder(row.dataset.openRow);
     }
@@ -1720,6 +1867,9 @@ Thank you for ordering!`
       TF.$('shippingFee').addEventListener('input', () => updateTotals(true));
       TF.$('saveAwaitingBtn').addEventListener('click', () => saveOrder(false));
       TF.$('saveSubmitBtn').addEventListener('click', () => saveOrder(true));
+      document.querySelectorAll('[data-new-payment-tab]').forEach((button)=>button.addEventListener('click',()=>activateNewOrderPaymentTab(Number(button.dataset.newPaymentTab))));
+      TF.$('newOrderPaymentPanels')?.addEventListener('input',refreshNewOrderPaymentSummary);
+      TF.$('newOrderPaymentPanels')?.addEventListener('change',refreshNewOrderPaymentSummary);
       TF.$('saveEditBtn').addEventListener('click', saveEdit);
       TF.$('cancelEditBtn').addEventListener('click', resetForm);
       if (has('createAnotherOrderBtn')) TF.$('createAnotherOrderBtn').addEventListener('click', () => { resetForm(); window.scrollTo({ top: 0, behavior: 'smooth' }); });

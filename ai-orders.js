@@ -15,25 +15,29 @@
       account_name: 'GCash Marian Isabelle Diaz',
       mobile_prefixes: ['0946245'],
       user_id_suffixes: ['9L3P8W'],
-      masked_name_patterns: [/MA\W*N\s+IS\W*E\s+D/i]
+      masked_name_patterns: [/MA\W*N\s+IS\W*E\s+D/i],
+      aliases: ['MARIAN','ISABELLE','MARIANISABELLE','DIAZ']
     },
     {
       account_name: 'GCash Lorna D.',
       mobile_prefixes: ['0912669', '63912669'],
       user_id_suffixes: ['X3Y8UH'],
-      masked_name_patterns: [/LO\W*A\s+D/i]
+      masked_name_patterns: [/LO\W*A\s+D/i],
+      aliases: ['LORNA','LORNAD']
     },
     {
       account_name: 'GCash Monaliza V.',
       mobile_prefixes: ['0960597'],
       user_id_suffixes: ['8E50BK'],
-      masked_name_patterns: [/MO\W*A\s+V/i]
+      masked_name_patterns: [/MO\W*A\s+V/i],
+      aliases: ['MONA','MONALIZA','MONALIZAV']
     },
     {
       account_name: 'GCash Myra V.',
       mobile_prefixes: ['0994983'],
       user_id_suffixes: ['7WB1IW'],
-      masked_name_patterns: [/MY\W*A\s+V/i]
+      masked_name_patterns: [/MY\W*A\s+V/i],
+      aliases: ['MYRA','MYRAV']
     }
   ];
 
@@ -174,6 +178,27 @@
       ocr_account_confidence: '',
       duplicate_payment_refs: [],
       duplicate_payment_checking: false,
+      extra_payments: Array.from({length:4},()=>({
+        payment_enabled:false,
+        payment_method:'gcash',
+        payment_date:TF.today(),
+        payment_amount:0,
+        payment_amount_auto:false,
+        payment_account_id:'',
+        payment_reference:'',
+        payment_proof:null,
+        ocr_status:'',
+        ocr_message:'',
+        ocr_progress:0,
+        ocr_amount:null,
+        ocr_reference:'',
+        ocr_date:'',
+        ocr_account_id:'',
+        ocr_account_confidence:'',
+        duplicate_payment_refs:[],
+        duplicate_payment_checking:false
+      })),
+      active_payment_slot:1,
       duplicate_matches: [],
       allow_duplicate: false,
       saved: false,
@@ -183,6 +208,43 @@
     };
   }
 
+  function paymentState(record,slot){
+    return slot===1 ? record : record.extra_payments?.[slot-2] || null;
+  }
+
+  function paymentSlots(record){
+    return [1,2,3,4,5].map(slot=>({slot,state:paymentState(record,slot)})).filter(row=>row.state);
+  }
+
+  function activePaymentSlots(record){
+    return paymentSlots(record).filter(({state})=>state.payment_enabled);
+  }
+
+  function enteredPaymentTotal(record){
+    return activePaymentSlots(record).reduce((sum,{state})=>sum+TF.num(state.payment_amount),0);
+  }
+
+  function recalculateShippingFromPayments(record){
+    if(record.fulfillment!=='jnt'){
+      record.shipping_fee='0';
+      record.shipping_fee_source='fulfillment';
+      record.shipping_review_message='';
+      return;
+    }
+    if(record.shipping_fee_source==='manual') return;
+    const total=enteredPaymentTotal(record);
+    const diff=roundMoney(total-TF.num(record.product_total));
+    if(diff>=0){
+      record.shipping_fee=diff.toFixed(2);
+      record.shipping_fee_source='payment_sum';
+      record.shipping_review_message=diff===0?'J&T shipping currently calculates to ₱0. Review before saving.':'';
+      return;
+    }
+    record.shipping_fee='';
+    record.shipping_fee_source='';
+    record.shipping_review_message='Partial payments total '+TF.money(total)+'. Enter J&T shipping manually, or add the remaining payment(s) so shipping can be calculated.';
+  }
+
   function issues(record) {
     const list = [...record.base_errors];
     if (!record.customer_name.trim()) list.push('Customer name is required.');
@@ -190,16 +252,19 @@
     if (!record.fulfillment) list.push('Choose fulfillment.');
     if (record.fulfillment === 'jnt' && String(record.shipping_fee).trim() === '') list.push('Enter the J&T shipping fee.');
     if (record.shipping_review_message) list.push(record.shipping_review_message);
-    if (record.payment_enabled) {
-      if (TF.num(record.payment_amount) <= 0) list.push('Payment amount is required.');
-      if (!record.payment_account_id) list.push('Select the receiving account.');
-      if (record.payment_method === 'gcash' && !record.payment_reference.trim()) list.push('GCash reference number is required.');
-      if (record.payment_method === 'gcash' && !record.payment_proof) list.push('GCash payment proof is required.');
-      if (record.ocr_amount !== null && Math.abs(TF.num(record.ocr_amount) - expectedTotal(record)) > 0.02) list.push('Payment screenshot amount ' + TF.money(record.ocr_amount) + ' does not match expected ' + TF.money(expectedTotal(record)) + '.');
-      if (record.duplicate_payment_refs.length) list.push('This GCash reference number is already used on another payment.');
+
+    const active=activePaymentSlots(record);
+    for(const {slot,state:payment} of active){
+      const prefix='Payment '+slot+': ';
+      if (TF.num(payment.payment_amount) <= 0) list.push(prefix+'amount is required.');
+      if (!payment.payment_account_id) list.push(prefix+'select the receiving account.');
+      if (payment.payment_method === 'gcash' && !String(payment.payment_reference||'').trim()) list.push(prefix+'GCash reference number is required.');
+      if (payment.payment_method === 'gcash' && !payment.payment_proof) list.push(prefix+'GCash payment proof is required.');
+      if ((payment.duplicate_payment_refs||[]).length) list.push(prefix+'this GCash reference number is already used on another payment.');
     }
+
     if (record.duplicate_matches.length && !record.allow_duplicate) list.push('Possible duplicate needs confirmation.');
-    return list;
+    return [...new Set(list)];
   }
 
   function recordStatus(record) {
@@ -223,6 +288,50 @@
     }).join('<br>') + '</small>';
   }
 
+  function paymentOcrHtml(payment){
+    const tone=payment.ocr_status==='done'?'ok':payment.ocr_status==='error'?'danger':'info';
+    if(!payment.ocr_status) return '';
+    return '<div class="notice '+tone+' ai-ocr-status"><strong>'+
+      (payment.ocr_status==='reading'?'Reading payment screenshot…':payment.ocr_status==='done'?'Screenshot read':'Screenshot reader needs review')+
+      '</strong><br><span>'+TF.esc(payment.ocr_message||'')+'</span></div>';
+  }
+
+  function aiPaymentPanelHtml(record,slot){
+    const payment=paymentState(record,slot);
+    if(!payment) return '';
+    const expected=expectedTotal(record);
+    const shownAmount=payment.payment_amount_auto?expected:TF.num(payment.payment_amount);
+    const active=Number(record.active_payment_slot||1)===slot;
+    return '<section class="ai-payment-slot-panel'+(active?'':' hidden')+'" data-ai-payment-panel="'+slot+'">'+
+      '<label class="ai-payment-toggle"><input type="checkbox" data-ai-payment-field="payment_enabled" data-slot="'+slot+'" data-id="'+record.id+'"'+(payment.payment_enabled?' checked':'')+(record.saved?' disabled':'')+'> <strong>Use Payment '+slot+'</strong></label>'+
+      (payment.payment_enabled
+        ? '<div class="ai-order-grid ai-payment-fields">'+
+            '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><small>'+(payment.payment_proof?TF.esc(payment.payment_proof.name)+' selected':'Upload this transfer screenshot. OCR will read amount, reference, date, and receiving account.')+'</small></label>'+
+            '<div class="span-2">'+paymentOcrHtml(payment)+'</div>'+
+            '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-payment-field="payment_amount" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.num(shownAmount).toFixed(2)+'"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="GCash reference"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Receiving account<select data-ai-payment-field="payment_account_id" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'>'+accountOptions(payment.payment_account_id)+'</select></label>'+
+            '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||TF.today())+'"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Method<select data-ai-payment-field="payment_method" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><option value="gcash"'+(payment.payment_method==='gcash'?' selected':'')+'>GCash</option><option value="cash"'+(payment.payment_method==='cash'?' selected':'')+'>Cash</option><option value="bank"'+(payment.payment_method==='bank'?' selected':'')+'>Bank</option><option value="other"'+(payment.payment_method==='other'?' selected':'')+'>Other</option></select></label>'+
+          '</div>'
+        : '<p class="muted">Turn this slot on only when the customer has another separate payment.</p>')+
+    '</section>';
+  }
+
+  function aiPaymentBoxHtml(record){
+    const active=Number(record.active_payment_slot||1);
+    const total=enteredPaymentTotal(record);
+    return '<section class="ai-payment-box ai-multi-payment-box">'+
+      '<div class="ai-payment-heading"><div><strong>Partial payments — up to 5</strong><small>Each transfer has its own proof, reference, receiving account, and OCR result.</small></div><span class="pill">'+activePaymentSlots(record).length+'/5 used</span></div>'+
+      '<div class="ai-payment-slot-tabs">'+[1,2,3,4,5].map(slot=>{
+        const p=paymentState(record,slot);
+        return '<button type="button" class="payment-slot-tab '+(active===slot?'active':'')+'" data-ai-payment-tab="'+slot+'" data-id="'+record.id+'">Payment '+slot+(p?.payment_enabled?' ✓':'')+'</button>';
+      }).join('')+'</div>'+
+      [1,2,3,4,5].map(slot=>aiPaymentPanelHtml(record,slot)).join('')+
+      '<div class="ai-payment-total-summary"><span>Payments entered</span><strong>'+TF.money(total)+'</strong><small>Order total: '+TF.money(expectedTotal(record))+'</small></div>'+
+    '</section>';
+  }
+
   function cardHtml(record) {
     const status = recordStatus(record);
     const currentIssues = issues(record);
@@ -235,9 +344,12 @@
     const warningHtml = dynamicWarnings.length
       ? '<div class="notice warn ai-card-warning">' + dynamicWarnings.map((x) => '• ' + TF.esc(x)).join('<br>') + '</div>'
       : '';
-    const duplicatePaymentHtml = record.duplicate_payment_refs.length
+    const duplicatePaymentRows = paymentSlots(record).flatMap(({slot,state}) =>
+      (state.duplicate_payment_refs||[]).map(match=>({slot,match}))
+    );
+    const duplicatePaymentHtml = duplicatePaymentRows.length
       ? '<div class="notice danger ai-card-warning"><strong>Duplicate GCash reference.</strong><br>' +
-          record.duplicate_payment_refs.map((x) => TF.esc((x.order_number ? x.order_number + ' — ' : '') + (x.status || 'payment') + ' — ' + TF.money(x.amount || 0) + ' — ' + (x.payment_date || ''))).join('<br>') +
+          duplicatePaymentRows.map(({slot,match}) => 'Payment '+slot+' — '+TF.esc((match.order_number ? match.order_number + ' — ' : '') + (match.status || 'payment') + ' — ' + TF.money(match.amount || 0) + ' — ' + (match.payment_date || ''))).join('<br>') +
         '</div>'
       : '';
     const duplicateHtml = record.duplicate_matches.length
@@ -248,11 +360,6 @@
     const savedHtml = record.saved
       ? '<div class="notice ok"><strong>' + TF.esc(record.saved_order_number || 'Order saved') + '</strong> is now in 2FLY Numbers.' + (record.saved_order_id ? ' <a class="btn small" href="./orderpage.html?open=' + encodeURIComponent(record.saved_order_id) + '">View order</a>' : '') + '</div>'
       : '';
-    const ocrTone = record.ocr_status === 'done' ? 'ok' : record.ocr_status === 'error' ? 'danger' : 'info';
-    const ocrHtml = record.ocr_status
-      ? '<div class="notice ' + ocrTone + ' ai-ocr-status"><strong>' + (record.ocr_status === 'reading' ? 'Reading payment screenshot…' : record.ocr_status === 'done' ? 'Screenshot read' : 'Screenshot reader needs review') + '</strong><br><span>' + TF.esc(record.ocr_message || '') + '</span></div>'
-      : '';
-
     return '<article class="card ai-order-card" data-card-id="' + record.id + '">' +
       '<div class="card-head ai-order-card-head"><div><span class="eyebrow">ORDER ' + record.index + '</span><h3>' + TF.esc(record.customer_name || 'Unnamed customer') + '</h3><p>' + TF.num(record.total_quantity).toLocaleString() + ' pcs • ' + TF.money(record.product_total) + ' products</p></div>' +
       '<span class="pill ' + status.tone + '" data-card-status>' + status.label + '</span></div>' +
@@ -281,27 +388,15 @@
           '<label class="' + (record.fulfillment === 'jnt' && String(record.shipping_fee).trim() === '' ? 'field-attention' : '') + '">Customer shipping fee' +
             '<input type="number" min="0" step="0.01" placeholder="' + (record.fulfillment === 'jnt' ? 'Auto from payment proof' : '₱0') + '" data-ai-field="shipping_fee" data-id="' + record.id + '" value="' + TF.esc(shippingValue) + '"' + (shippingDisabled || record.saved ? ' disabled' : '') + '>' +
             '<small>' + (record.fulfillment === 'jnt'
-              ? (record.shipping_fee_source === 'payment'
-                ? 'Auto-calculated from payment: amount sent − product total.'
+              ? (['payment','payment_sum'].includes(record.shipping_fee_source)
+                ? 'Auto-calculated from entered payments: total sent − product total.'
                 : 'Upload the payment proof to calculate shipping automatically, or enter it manually.')
               : record.fulfillment ? fulfillmentLabel(record.fulfillment) + ': customer shipping charge is ₱0.' : 'Choose fulfillment first.') + '</small>' +
           '</label>' +
           '<div><span>Expected customer total</span><strong data-expected-total>' + TF.money(expected) + '</strong></div>' +
         '</div>' +
 
-        '<section class="ai-payment-box">' +
-          '<div class="ai-payment-heading"><div><strong>Payment proof</strong><small>Upload the GCash screenshot. 2FLY will read the amount, reference, date and receiving account, then calculate J&T shipping from the amount paid.</small></div></div>' +
-          '<label class="ai-payment-toggle"><input type="checkbox" data-ai-field="payment_enabled" data-id="' + record.id + '"' + (record.payment_enabled ? ' checked' : '') + (record.saved ? ' disabled' : '') + '> <strong>Submit payment for verification with this order</strong></label>' +
-          (record.payment_enabled ? '<div class="ai-order-grid ai-payment-fields">' +
-            '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '><small>' + (record.payment_proof ? TF.esc(record.payment_proof.name) + ' selected' : 'Upload the customer GCash screenshot. Payment still requires verification.') + '</small></label>' +
-            '<div class="span-2">' + ocrHtml + '</div>' +
-            '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-field="payment_amount" data-id="' + record.id + '" value="' + TF.num(paymentAmount).toFixed(2) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Reference number<input data-ai-field="payment_reference" data-id="' + record.id + '" value="' + TF.esc(record.payment_reference) + '" placeholder="GCash reference"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Receiving account<select data-ai-field="payment_account_id" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '>' + accountOptions(record.payment_account_id) + '</select></label>' +
-            '<label>Payment date<input type="date" data-ai-field="payment_date" data-id="' + record.id + '" value="' + TF.esc(record.payment_date) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
-            '<label>Method<select data-ai-field="payment_method" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '><option value="gcash"' + (record.payment_method === 'gcash' ? ' selected' : '') + '>GCash</option><option value="cash"' + (record.payment_method === 'cash' ? ' selected' : '') + '>Cash</option><option value="bank"' + (record.payment_method === 'bank' ? ' selected' : '') + '>Bank</option><option value="other"' + (record.payment_method === 'other' ? ' selected' : '') + '>Other</option></select></label>' +
-          '</div>' : '<p class="muted">If left off, this order will be saved as Awaiting Payment. You can submit the payment later from Orders.</p>') +
-        '</section>' +
+        aiPaymentBoxHtml(record) +
 
         warningHtml + duplicatePaymentHtml + duplicateHtml +
         '<div class="notice danger' + (currentIssues.length ? '' : ' hidden') + '" data-card-issues>' + currentIssues.map((x) => '• ' + TF.esc(x)).join('<br>') + '</div>' +
@@ -340,7 +435,7 @@
     if (card) {
       const total = card.querySelector('[data-expected-total]');
       if (total) total.textContent = TF.money(expected);
-      const paymentAmountInput = card.querySelector('[data-ai-field="payment_amount"]');
+      const paymentAmountInput = card.querySelector('[data-ai-payment-field="payment_amount"][data-slot="1"]');
       if (paymentAmountInput && record.payment_amount_auto) paymentAmountInput.value = expected.toFixed(2);
       const status = recordStatus(record);
       const statusEl = card.querySelector('[data-card-status]');
@@ -444,11 +539,14 @@
       return false;
     }
 
-    if (record.payment_enabled && record.payment_method === 'gcash' && record.payment_reference.trim()) {
-      await checkPaymentReferenceDuplicate(record);
-      if (record.duplicate_payment_refs.length) {
-        render();
-        return false;
+    const activePayments=activePaymentSlots(record);
+    for(const {state:payment} of activePayments){
+      if(payment.payment_method==='gcash' && String(payment.payment_reference||'').trim()){
+        await checkPaymentReferenceDuplicate(record,payment);
+        if((payment.duplicate_payment_refs||[]).length){
+          render();
+          return false;
+        }
       }
     }
 
@@ -461,9 +559,6 @@
         return false;
       }
     }
-
-    let proofPath = '';
-    if (record.payment_enabled && record.payment_proof) proofPath = await uploadProofFile(record.payment_proof);
 
     const order = {
       raw_order_form: record.raw,
@@ -488,24 +583,53 @@
       unit_price: TF.num(item.unit_price)
     }));
 
-    const payment = record.payment_enabled ? {
-      payment_date: record.payment_date || TF.today(),
-      amount: record.payment_amount_auto ? expectedTotal(record) : TF.num(record.payment_amount),
-      payment_method: record.payment_method,
-      cash_account_id: record.payment_account_id,
-      reference_number: record.payment_reference.trim(),
-      proof_storage_path: proofPath,
-      notes: null
-    } : null;
-
-    const result = record.payment_enabled
-      ? await TF.state.supa.rpc('create_order_with_payment_submission_v16', { p_order: order, p_items: orderItems, p_payment: payment })
-      : await TF.state.supa.rpc('create_daily_order_v14', { p_order: order, p_items: orderItems, p_payment: null, p_confirm_payment: false });
+    let result;
+    let remainingPayments=[];
+    if(activePayments.length){
+      const first=activePayments[0].state;
+      const proofPath=await uploadProofFile(first.payment_proof);
+      const payment={
+        payment_date:first.payment_date||TF.today(),
+        amount:first.payment_amount_auto?expectedTotal(record):TF.num(first.payment_amount),
+        payment_method:first.payment_method,
+        cash_account_id:first.payment_account_id,
+        reference_number:String(first.payment_reference||'').trim(),
+        proof_storage_path:proofPath,
+        notes:null
+      };
+      result=await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:orderItems,p_payment:payment});
+      remainingPayments=activePayments.slice(1);
+    }else{
+      result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:orderItems,p_payment:null,p_confirm_payment:false});
+    }
 
     if (result.error) throw result.error;
-    record.saved = true;
     record.saved_order_id = (result.data && result.data.order_id) || '';
     record.saved_order_number = (result.data && result.data.order_number) || '';
+    record.saved = true;
+
+    let extraSubmitted=0;
+    for(const {slot,state:payment} of remainingPayments){
+      try{
+        const proofPath=await uploadProofFile(payment.payment_proof);
+        const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
+          p_order_id:record.saved_order_id,
+          p_payment_date:payment.payment_date||TF.today(),
+          p_amount:TF.num(payment.payment_amount),
+          p_payment_method:payment.payment_method,
+          p_cash_account_id:payment.payment_account_id,
+          p_reference_number:String(payment.payment_reference||'').trim(),
+          p_proof_storage_path:proofPath,
+          p_notes:null
+        });
+        if(extra.error) throw extra.error;
+        extraSubmitted+=1;
+      }catch(error){
+        record.save_error=`${record.saved_order_number||'Order'} was created, but Payment ${slot} failed to submit: ${error.message||error}. Add that payment from Orders.`;
+        throw new Error(record.save_error);
+      }
+    }
+
     record.save_error = '';
     return true;
   }
@@ -569,7 +693,9 @@
         record.fulfillment = fulfillment;
         if (fulfillment !== 'jnt') record.shipping_fee = '0';
       }
-      if (account && !record.payment_account_id) record.payment_account_id = account;
+      if (account) {
+        activePaymentSlots(record).forEach(({state:payment})=>{ if(!payment.payment_account_id) payment.payment_account_id=account; });
+      }
       if (record.payment_amount_auto) record.payment_amount = expectedTotal(record);
     }
     render();
@@ -577,6 +703,35 @@
   }
 
   function handleInput(event) {
+    const paymentField=event.target.dataset.aiPaymentField;
+    if(paymentField){
+      const id=event.target.dataset.id;
+      const slot=Number(event.target.dataset.slot||1);
+      const record=records.find(row=>row.id===id);
+      const payment=record?paymentState(record,slot):null;
+      if(!record||!payment||record.saved) return;
+
+      if(paymentField==='payment_enabled'){
+        payment.payment_enabled=event.target.checked;
+        if(slot===1 && payment.payment_enabled && payment.payment_amount_auto) payment.payment_amount=expectedTotal(record);
+        record.active_payment_slot=slot;
+        recalculateShippingFromPayments(record);
+        render();
+        return;
+      }
+
+      payment[paymentField]=event.target.value;
+      if(paymentField==='payment_amount'){
+        payment.payment_amount_auto=false;
+        recalculateShippingFromPayments(record);
+      }
+      if(paymentField==='payment_reference'){
+        payment.duplicate_payment_refs=[];
+      }
+      refreshDerived(record);
+      return;
+    }
+
     const field = event.target.dataset.aiField;
     const id = event.target.dataset.id;
     if (!field || !id) return;
@@ -592,7 +747,7 @@
 
     record[field] = event.target.value;
     if (field === 'fulfillment') {
-      if (record.ocr_amount !== null) applyPaymentAmountToShipping(record, record.ocr_amount);
+      if (activePaymentSlots(record).some(({state})=>TF.num(state.payment_amount)>0)) recalculateShippingFromPayments(record);
       else if (record.fulfillment !== 'jnt') {
         record.shipping_fee = '0';
         record.shipping_fee_source = 'fulfillment';
@@ -602,6 +757,7 @@
         record.shipping_fee_source = '';
       }
       if (record.payment_amount_auto) record.payment_amount = expectedTotal(record);
+      recalculateShippingFromPayments(record);
       render();
       return;
     }
@@ -615,7 +771,7 @@
     }
     if (field === 'payment_amount') {
       record.payment_amount_auto = false;
-      if (record.fulfillment === 'jnt') applyPaymentAmountToShipping(record, record.payment_amount);
+      recalculateShippingFromPayments(record);
       refreshDerived(record);
       return;
     }
@@ -662,19 +818,55 @@
     return candidates[0].value;
   }
 
-  function extractOcrReference(text) {
-    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!/(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id))/i.test(lines[i])) continue;
-      const joined = lines[i] + ' ' + (lines[i + 1] || '');
-      const after = joined.replace(/^.*?(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id))[\s:.\-#]*/i, '');
-      const compact = after.replace(/[^A-Z0-9]/gi, '');
-      const digitRun = compact.match(/\d{10,20}/);
-      if (digitRun) return digitRun[0];
-      const mixed = compact.match(/[A-Z0-9]{10,24}/i);
-      if (mixed) return mixed[0].toUpperCase();
+  function normalizeOcrDigits(value) {
+    return String(value || '')
+      .toUpperCase()
+      .replace(/[OQ]/g,'0')
+      .replace(/[IL|]/g,'1')
+      .replace(/S/g,'5')
+      .replace(/B/g,'8');
+  }
+
+  function referenceCandidates(value) {
+    const raw=String(value||'');
+    const candidates=[];
+    const seen=new Set();
+    const add=(candidate,score,source)=>{
+      const cleaned=normalizeOcrDigits(candidate).replace(/[^0-9A-Z]/g,'');
+      if(cleaned.length<8||cleaned.length>24) return;
+      if(/^09\d{9}$/.test(cleaned)||/^639\d{9}$/.test(cleaned)) return;
+      if(/^20\d{6,12}$/.test(cleaned)&&cleaned.length<=14) score-=15;
+      if(/^\d+$/.test(cleaned)){
+        if(cleaned.length===13) score+=35;
+        else if(cleaned.length>=11&&cleaned.length<=16) score+=20;
+      }
+      if(seen.has(cleaned)) return;
+      seen.add(cleaned);
+      candidates.push({value:cleaned,score,source});
+    };
+
+    const lines=raw.split('\n').map(line=>line.trim()).filter(Boolean);
+    for(let i=0;i<lines.length;i++){
+      const line=lines[i];
+      const isRef=/(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))/i.test(line);
+      if(!isRef) continue;
+      const joined=line+' '+(lines[i+1]||'');
+      const tail=joined.replace(/^.*?(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))[\s:.\-#]*/i,'');
+      const chunks=tail.match(/[A-Z0-9][A-Z0-9\s.\-]{7,30}/gi)||[];
+      chunks.forEach(chunk=>add(chunk,120,'label'));
     }
-    return '';
+
+    const spaced=normalizeOcrDigits(raw).match(/(?:\d[\s.\-]*){10,20}/g)||[];
+    spaced.forEach(chunk=>add(chunk,55,'global numeric'));
+
+    const mixed=normalizeOcrDigits(raw).match(/\b[A-Z0-9]{10,24}\b/g)||[];
+    mixed.forEach(chunk=>add(chunk,35,'global mixed'));
+
+    return candidates.sort((a,b)=>b.score-a.score||Math.abs(a.value.length-13)-Math.abs(b.value.length-13));
+  }
+
+  function extractOcrReference(text) {
+    return referenceCandidates(text)[0]?.value || '';
   }
 
   function dateToIso(year, month, day) {
@@ -707,37 +899,66 @@
 
   function resolveCashAccountId(accountName) {
     const wanted = normalizeIdentifier(accountName);
-    const match = TF.state.accounts.find((account) => {
-      const live = normalizeIdentifier(account.name);
-      return live === wanted || live.startsWith(wanted) || wanted.startsWith(live);
-    });
-    return match ? match.id : '';
+    if(!wanted) return '';
+
+    const exact=TF.state.accounts.find(account=>normalizeIdentifier(account.name)===wanted);
+    if(exact) return exact.id;
+
+    const specific=TF.state.accounts
+      .map(account=>({account,live:normalizeIdentifier(account.name)}))
+      .filter(({live})=>live.length>5 && live!=='GCASH' && (live.startsWith(wanted)||wanted.startsWith(live)))
+      .sort((a,b)=>b.live.length-a.live.length);
+
+    return specific[0]?.account?.id || '';
   }
 
   function matchGcashAccount(text) {
     const raw = String(text || '');
     const compact = normalizeIdentifier(raw);
-    const digitText = raw.replace(/\D/g, '');
+    const digitText = normalizeOcrDigits(raw).replace(/\D/g, '');
     const scored = GCASH_ACCOUNT_CLUES.map((clue) => {
       let score = 0;
       const matched = [];
-      for (const suffix of clue.user_id_suffixes) {
+      for (const suffix of clue.user_id_suffixes || []) {
         if (compact.includes(normalizeIdentifier(suffix))) {
-          score += 100;
+          score += 120;
           matched.push('User ID');
           break;
         }
       }
-      for (const prefix of clue.mobile_prefixes) {
-        if (digitText.includes(String(prefix).replace(/\D/g, ''))) {
-          score += 80;
+      for (const prefix of clue.mobile_prefixes || []) {
+        const digits=String(prefix).replace(/\D/g,'');
+        if (digits && digitText.includes(digits)) {
+          score += 100;
           matched.push('mobile');
           break;
         }
       }
-      if (clue.masked_name_patterns.some((pattern) => pattern.test(raw))) {
-        score += 30;
+      if ((clue.masked_name_patterns || []).some((pattern) => pattern.test(raw))) {
+        score += 55;
         matched.push('masked name');
+      }
+      for(const alias of clue.aliases || []){
+        const token=normalizeIdentifier(alias);
+        if(token.length>=4 && compact.includes(token)){
+          score += token.length>=8?70:45;
+          matched.push('name');
+          break;
+        }
+      }
+
+      const liveAccount=TF.state.accounts.find(account=>normalizeIdentifier(account.name).includes(normalizeIdentifier(clue.account_name).replace(/^GCASH/,''))||normalizeIdentifier(clue.account_name).includes(normalizeIdentifier(account.name).replace(/^GCASH/,'')));
+      if(liveAccount){
+        const liveTokens=String(liveAccount.name||'').toUpperCase().replace(/GCASH/g,'').split(/[^A-Z0-9]+/).filter(token=>token.length>=4);
+        if(liveTokens.some(token=>compact.includes(normalizeIdentifier(token)))){
+          score+=35;
+          matched.push('live account name');
+        }
+        const liveDigits=String(liveAccount.name||'').replace(/\D/g,'');
+        if(liveDigits.length>=7 && digitText.includes(liveDigits.slice(0,7))){
+          score+=110;
+          matched.push('live account number');
+        }
       }
       return { clue, score, matched };
     }).filter((row) => row.score > 0).sort((a, b) => b.score - a.score);
@@ -751,8 +972,8 @@
     return {
       id,
       label: winner.clue.account_name,
-      matched: winner.matched,
-      confidence: winner.score >= 80 ? 'high' : 'medium'
+      matched: [...new Set(winner.matched)],
+      confidence: winner.score >= 90 ? 'high' : winner.score >= 45 ? 'medium' : 'low'
     };
   }
 
@@ -796,12 +1017,12 @@
     return normalizeIdentifier(value);
   }
 
-  async function checkPaymentReferenceDuplicate(record) {
-    const reference = normalizePaymentReference(record.payment_reference);
-    record.duplicate_payment_refs = [];
+  async function checkPaymentReferenceDuplicate(record,payment=record) {
+    const reference = normalizePaymentReference(payment.payment_reference);
+    payment.duplicate_payment_refs = [];
     if (!reference || reference.length < 6) return [];
 
-    record.duplicate_payment_checking = true;
+    payment.duplicate_payment_checking = true;
     try {
       // Narrow the lookup using the reference tail, then normalize client-side.
       // This avoids downloading the entire payments table as order volume grows.
@@ -815,90 +1036,138 @@
       const matches = (result.data || []).filter((payment) =>
         normalizePaymentReference(payment.reference_number) === reference
       );
-      record.duplicate_payment_refs = matches;
+      payment.duplicate_payment_refs = matches;
       return matches;
     } catch (error) {
       console.warn('Payment reference duplicate check skipped:', error);
       return [];
     } finally {
-      record.duplicate_payment_checking = false;
+      payment.duplicate_payment_checking = false;
     }
   }
 
-  function updateOcrStatus(record, message, progress) {
-    record.ocr_status = 'reading';
-    record.ocr_message = message;
-    record.ocr_progress = progress || 0;
+  function updateOcrStatus(record,payment,slot,message,progress) {
+    payment.ocr_status = 'reading';
+    payment.ocr_message = message;
+    payment.ocr_progress = progress || 0;
     const card = document.querySelector('[data-card-id="' + record.id + '"]');
-    const box = card && card.querySelector('.ai-ocr-status');
+    const panel=card?.querySelector('[data-ai-payment-panel="'+slot+'"]');
+    const box = panel && panel.querySelector('.ai-ocr-status');
     if (box) {
       box.className = 'notice info ai-ocr-status';
       box.innerHTML = '<strong>Reading payment screenshot…</strong><br><span>' + TF.esc(message) + '</span>';
     }
   }
 
-  async function readPaymentScreenshot(record, file) {
+  async function prepareOcrFallback(file){
+    if(!('createImageBitmap' in window)) return file;
+    let bitmap;
+    try{
+      bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+      const longest=1800;
+      const scale=Math.max(1,Math.min(2,longest/Math.max(bitmap.width,bitmap.height)));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      if(!ctx) return file;
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+      const d=image.data;
+      for(let i=0;i<d.length;i+=4){
+        const gray=Math.round(.299*d[i]+.587*d[i+1]+.114*d[i+2]);
+        const boosted=gray<145?Math.max(0,gray-35):Math.min(255,gray+28);
+        d[i]=d[i+1]=d[i+2]=boosted;
+      }
+      ctx.putImageData(image,0,0);
+      return await new Promise(resolve=>canvas.toBlob(blob=>resolve(blob||file),'image/png'));
+    }catch(error){
+      console.warn('OCR fallback preprocessing skipped:',error);
+      return file;
+    }finally{
+      bitmap?.close?.();
+    }
+  }
+
+  async function recognizePaymentText(record,payment,slot,file){
+    updateOcrStatus(record,payment,slot,'Starting reader…',0);
+    const first=await window.Tesseract.recognize(file,'eng',{
+      logger:(info)=>{
+        if(!info||info.status!=='recognizing text') return;
+        const pct=Math.max(0,Math.min(100,Math.round(TF.num(info.progress)*100)));
+        updateOcrStatus(record,payment,slot,'Reading text '+pct+'%',pct);
+      }
+    });
+    let text=normalizeOcr(first?.data?.text||'');
+    let reference=extractOcrReference(text);
+    let account=extractOcrAccount(text);
+
+    if(!reference||!account.id){
+      updateOcrStatus(record,payment,slot,'Running enhanced second pass…',100);
+      const enhanced=await prepareOcrFallback(file);
+      const second=await window.Tesseract.recognize(enhanced,'eng');
+      const extra=normalizeOcr(second?.data?.text||'');
+      text=normalizeOcr(text+'\n'+extra);
+      reference=extractOcrReference(text);
+      account=extractOcrAccount(text);
+    }
+    return {text,reference,account};
+  }
+
+  async function readPaymentScreenshot(record,payment,slot,file) {
     if (!file || !String(file.type || '').startsWith('image/')) {
-      record.ocr_status = 'error';
-      record.ocr_message = 'Use an image screenshot (JPG/PNG/WebP) for automatic reading.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Use an image screenshot (JPG/PNG/WebP) for automatic reading.';
       return;
     }
     if (!window.Tesseract || typeof window.Tesseract.recognize !== 'function') {
-      record.ocr_status = 'error';
-      record.ocr_message = 'Screenshot reader did not load. Refresh the page and try again.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Screenshot reader did not load. Refresh the page and try again.';
       return;
     }
 
-    updateOcrStatus(record, 'Starting reader…', 0);
-    const result = await window.Tesseract.recognize(file, 'eng', {
-      logger: (info) => {
-        if (!info || info.status !== 'recognizing text') return;
-        const pct = Math.max(0, Math.min(100, Math.round(TF.num(info.progress) * 100)));
-        updateOcrStatus(record, 'Reading text ' + pct + '%', pct);
-      }
-    });
-
-    const text = normalizeOcr(result && result.data && result.data.text);
-    const amount = extractOcrAmount(text, expectedTotal(record));
-    const reference = extractOcrReference(text);
+    const recognized=await recognizePaymentText(record,payment,slot,file);
+    const text=recognized.text;
+    const amount = extractOcrAmount(text, TF.num(payment.payment_amount)||expectedTotal(record));
+    const reference = recognized.reference;
     const paymentDate = extractOcrDate(text);
-    const accountMatch = extractOcrAccount(text);
+    const accountMatch = recognized.account;
 
-    record.ocr_amount = amount;
-    record.ocr_reference = reference;
-    record.ocr_date = paymentDate;
-    record.ocr_account_id = accountMatch.id || '';
-    record.ocr_account_confidence = accountMatch.confidence || '';
+    payment.ocr_amount = amount;
+    payment.ocr_reference = reference;
+    payment.ocr_date = paymentDate;
+    payment.ocr_account_id = accountMatch.id || '';
+    payment.ocr_account_confidence = accountMatch.confidence || '';
 
     const detected = [];
     const missing = [];
     if (amount !== null) {
-      record.payment_amount = amount;
-      record.payment_amount_auto = false;
-      applyPaymentAmountToShipping(record, amount);
+      payment.payment_amount = amount;
+      payment.payment_amount_auto = false;
+      recalculateShippingFromPayments(record);
       detected.push('amount ' + TF.money(amount));
-      if (record.fulfillment === 'jnt' && record.shipping_fee_source === 'payment') detected.push('shipping ' + TF.money(record.shipping_fee));
+      if (record.fulfillment === 'jnt' && ['payment','payment_sum'].includes(record.shipping_fee_source)) detected.push('shipping ' + TF.money(record.shipping_fee));
     } else missing.push('amount');
     if (reference) {
-      record.payment_reference = reference;
+      payment.payment_reference = reference;
       detected.push('reference ' + reference);
-      await checkPaymentReferenceDuplicate(record);
-      if (record.duplicate_payment_refs.length) detected.push('duplicate reference found');
+      await checkPaymentReferenceDuplicate(record,payment);
+      if ((payment.duplicate_payment_refs||[]).length) detected.push('duplicate reference found');
     } else missing.push('reference');
     if (paymentDate) {
-      record.payment_date = paymentDate;
+      payment.payment_date = paymentDate;
       detected.push('date ' + paymentDate);
     }
     if (accountMatch.id) {
-      record.payment_account_id = accountMatch.id;
+      payment.payment_account_id = accountMatch.id;
       const account = TF.state.accounts.find((row) => row.id === accountMatch.id);
       detected.push('account ' + (account ? account.name : accountMatch.label) + ' (' + (accountMatch.confidence || 'matched') + ')');
-    } else if (accountMatch.label) {
-      missing.push('receiving account mapping');
+    } else {
+      missing.push('receiving account');
     }
 
-    record.ocr_status = detected.length ? 'done' : 'error';
-    record.ocr_message = detected.length
+    payment.ocr_status = detected.length ? 'done' : 'error';
+    payment.ocr_message = detected.length
       ? 'Detected ' + detected.join(' · ') + (missing.length ? '. Check manually: ' + missing.join(', ') + '.' : '.')
       : 'Could not confidently read the payment details. Keep the screenshot attached and enter the fields manually.';
   }
@@ -907,27 +1176,40 @@
     const input = event.target.closest('[data-ai-proof]');
     if (!input) return;
     const record = records.find((row) => row.id === input.dataset.id);
-    if (!record || record.saved) return;
+    const slot=Number(input.dataset.slot||1);
+    const payment=record?paymentState(record,slot):null;
+    if (!record || !payment || record.saved) return;
     const file = input.files && input.files[0] ? input.files[0] : null;
-    record.payment_proof = file;
-    record.ocr_status = file ? 'reading' : '';
-    record.ocr_message = file ? 'Preparing screenshot…' : '';
+    payment.payment_proof = file;
+    payment.payment_enabled=Boolean(file)||payment.payment_enabled;
+    payment.ocr_status = file ? 'reading' : '';
+    payment.ocr_message = file ? 'Preparing screenshot…' : '';
+    record.active_payment_slot=slot;
     if (!file) {
       render();
       return;
     }
     render();
     try {
-      await readPaymentScreenshot(record, file);
+      await readPaymentScreenshot(record,payment,slot,file);
     } catch (error) {
       console.error('Payment screenshot OCR failed:', error);
-      record.ocr_status = 'error';
-      record.ocr_message = 'Automatic reading failed. The screenshot is still attached; enter the payment details manually.';
+      payment.ocr_status = 'error';
+      payment.ocr_message = 'Automatic reading failed. The screenshot is still attached; enter the payment details manually.';
     }
     render();
   }
 
   function handleClick(event) {
+    const paymentTab=event.target.closest('[data-ai-payment-tab]');
+    if(paymentTab){
+      const record=records.find(row=>row.id===paymentTab.dataset.id);
+      if(record){
+        record.active_payment_slot=Number(paymentTab.dataset.aiPaymentTab||1);
+        render();
+      }
+      return;
+    }
     const save = event.target.closest('[data-ai-save]');
     if (save) {
       saveOne(save.dataset.aiSave, save);
@@ -960,10 +1242,19 @@
         return;
       }
       handleInput(event);
+      if (event.target.dataset.aiPaymentField === 'payment_reference') {
+        const record=records.find(row=>row.id===event.target.dataset.id);
+        const payment=record?paymentState(record,Number(event.target.dataset.slot||1)):null;
+        if(record&&payment&&!record.saved){
+          await checkPaymentReferenceDuplicate(record,payment);
+          render();
+        }
+        return;
+      }
       if (event.target.dataset.aiField === 'payment_reference') {
         const record = records.find((row) => row.id === event.target.dataset.id);
         if (record && !record.saved) {
-          await checkPaymentReferenceDuplicate(record);
+          await checkPaymentReferenceDuplicate(record,record);
           render();
         }
       }

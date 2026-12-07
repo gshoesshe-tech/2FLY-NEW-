@@ -334,8 +334,67 @@
     state.categories.forEach((category) => state.aliasToCategory.set(normalizeCategoryLabel(category.name), category));
   }
 
+  function buildMobileShell() {
+    if (document.querySelector('.mobile-app-header')) return;
+
+    const active = document.body.dataset.page || '';
+    const homeHref = defaultLandingPage();
+    const canOrders = can('create_orders') || can('edit_orders') || can('confirm_payments');
+    const canPacking = can('edit_orders') || isManagement();
+    const canShipment = can('update_tracking') || can('edit_orders') || isManagement();
+
+    const header = document.createElement('div');
+    header.className = 'mobile-app-header';
+    header.innerHTML = `
+      <a class="mobile-brand" href="${homeHref}"><strong>2FLY</strong><span>STAFF</span></a>
+      <div class="mobile-header-actions">
+        <button type="button" class="mobile-icon-btn" data-mobile-refresh aria-label="Refresh">↻</button>
+        <button type="button" class="mobile-profile-btn" data-mobile-more aria-label="Open menu">${esc((state.profile?.full_name || state.profile?.email || 'S').slice(0,1).toUpperCase())}</button>
+      </div>`;
+    document.body.appendChild(header);
+
+    const items = [
+      ['home',homeHref,'⌂','Home',true],
+      ['orders','./orderpage.html','▤','Orders',canOrders],
+      ['packing','./packing.html','◇','Packing',canPacking],
+      ['waybill','./waybill.html','▱','Shipment',canShipment],
+    ].filter(item=>item[4]);
+
+    const bottom = document.createElement('nav');
+    bottom.className='mobile-bottom-nav';
+    bottom.innerHTML=items.map(([key,href,icon,label])=>`
+      <a href="${href}" class="${active===key || (key==='home' && !['orders','packing','waybill'].includes(active) && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
+        <span>${icon}</span><small>${label}</small>
+      </a>`).join('')+`
+      <button type="button" data-mobile-more><span>☰</span><small>More</small></button>`;
+    document.body.appendChild(bottom);
+
+    const sheet=document.createElement('div');
+    sheet.className='mobile-more-sheet hidden';
+    const navLinks=Array.from(document.querySelectorAll('.sidebar nav a')).map(link=>`
+      <a href="${link.getAttribute('href')}">${link.textContent.trim()}</a>`).join('');
+    sheet.innerHTML=`
+      <button class="mobile-sheet-backdrop" type="button" data-mobile-close aria-label="Close menu"></button>
+      <section class="mobile-sheet-panel">
+        <header><div><strong>2FLY STAFF</strong><small>${esc(state.profile?.full_name || state.profile?.email || '')}</small></div><button type="button" data-mobile-close>×</button></header>
+        <div class="mobile-sheet-links">${navLinks}</div>
+        <button type="button" class="btn danger mobile-logout-btn">Log out</button>
+      </section>`;
+    document.body.appendChild(sheet);
+
+    const toggle=(show)=>sheet.classList.toggle('hidden',!show);
+    document.querySelectorAll('[data-mobile-more]').forEach(btn=>btn.addEventListener('click',()=>toggle(true)));
+    sheet.querySelectorAll('[data-mobile-close]').forEach(btn=>btn.addEventListener('click',()=>toggle(false)));
+    header.querySelector('[data-mobile-refresh]')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('twofly:refresh')));
+    sheet.querySelector('.mobile-logout-btn')?.addEventListener('click',async()=>{
+      await state.supa.auth.signOut();
+      location.replace('./index.html');
+    });
+  }
+
   function initShell() {
     buildNavigation();
+    buildMobileShell();
     if ($('userEmail')) $('userEmail').textContent = state.profile.full_name || state.profile.email || state.session.user.email || '—';
     if ($('userRole')) $('userRole').textContent = String(state.role).toUpperCase();
     const active = document.body.dataset.page;
