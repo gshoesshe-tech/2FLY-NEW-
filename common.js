@@ -217,6 +217,7 @@
       ['payments', './payments.html', 'Payment Verification', can('confirm_payments') || isManagement()],
       ['packing', './packing.html', 'Packing Queue <span class="nav-count" data-packing-nav-count>0</span>', can('edit_orders') || isManagement()],
       ['waybill', './waybill.html', 'Shipment Management', can('update_tracking') || can('edit_orders') || isManagement()],
+      ['notebook', './notebook.html', 'Notebook Records', can('edit_orders') || can('update_tracking') || isManagement()],
       ['todo', './todo.html', 'To Do', true],
       ['tracking', './tracking.html', 'Tracking & Updates', can('update_tracking') || isManagement()],
       ['inventory', './inventory.html', 'Inventory', true],
