@@ -15,25 +15,29 @@
       account_name: 'GCash Marian Isabelle Diaz',
       mobile_prefixes: ['0946245'],
       user_id_suffixes: ['9L3P8W'],
-      masked_name_patterns: [/MA\W*N\s+IS\W*E\s+D/i]
+      masked_name_patterns: [/MA\W*N\s+IS\W*E\s+D/i],
+      aliases: ['MARIAN','ISABELLE','MARIANISABELLE','DIAZ']
     },
     {
       account_name: 'GCash Lorna D.',
       mobile_prefixes: ['0912669', '63912669'],
       user_id_suffixes: ['X3Y8UH'],
-      masked_name_patterns: [/LO\W*A\s+D/i]
+      masked_name_patterns: [/LO\W*A\s+D/i],
+      aliases: ['LORNA','LORNAD']
     },
     {
       account_name: 'GCash Monaliza V.',
       mobile_prefixes: ['0960597'],
       user_id_suffixes: ['8E50BK'],
-      masked_name_patterns: [/MO\W*A\s+V/i]
+      masked_name_patterns: [/MO\W*A\s+V/i],
+      aliases: ['MONA','MONALIZA','MONALIZAV']
     },
     {
       account_name: 'GCash Myra V.',
       mobile_prefixes: ['0994983'],
       user_id_suffixes: ['7WB1IW'],
-      masked_name_patterns: [/MY\W*A\s+V/i]
+      masked_name_patterns: [/MY\W*A\s+V/i],
+      aliases: ['MYRA','MYRAV']
     }
   ];
 
@@ -662,19 +666,55 @@
     return candidates[0].value;
   }
 
-  function extractOcrReference(text) {
-    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!/(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id))/i.test(lines[i])) continue;
-      const joined = lines[i] + ' ' + (lines[i + 1] || '');
-      const after = joined.replace(/^.*?(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id))[\s:.\-#]*/i, '');
-      const compact = after.replace(/[^A-Z0-9]/gi, '');
-      const digitRun = compact.match(/\d{10,20}/);
-      if (digitRun) return digitRun[0];
-      const mixed = compact.match(/[A-Z0-9]{10,24}/i);
-      if (mixed) return mixed[0].toUpperCase();
+  function normalizeOcrDigits(value) {
+    return String(value || '')
+      .toUpperCase()
+      .replace(/[OQ]/g,'0')
+      .replace(/[IL|]/g,'1')
+      .replace(/S/g,'5')
+      .replace(/B/g,'8');
+  }
+
+  function referenceCandidates(value) {
+    const raw=String(value||'');
+    const candidates=[];
+    const seen=new Set();
+    const add=(candidate,score,source)=>{
+      const cleaned=normalizeOcrDigits(candidate).replace(/[^0-9A-Z]/g,'');
+      if(cleaned.length<8||cleaned.length>24) return;
+      if(/^09\d{9}$/.test(cleaned)||/^639\d{9}$/.test(cleaned)) return;
+      if(/^20\d{6,12}$/.test(cleaned)&&cleaned.length<=14) score-=15;
+      if(/^\d+$/.test(cleaned)){
+        if(cleaned.length===13) score+=35;
+        else if(cleaned.length>=11&&cleaned.length<=16) score+=20;
+      }
+      if(seen.has(cleaned)) return;
+      seen.add(cleaned);
+      candidates.push({value:cleaned,score,source});
+    };
+
+    const lines=raw.split('\n').map(line=>line.trim()).filter(Boolean);
+    for(let i=0;i<lines.length;i++){
+      const line=lines[i];
+      const isRef=/(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))/i.test(line);
+      if(!isRef) continue;
+      const joined=line+' '+(lines[i+1]||'');
+      const tail=joined.replace(/^.*?(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))[\s:.\-#]*/i,'');
+      const chunks=tail.match(/[A-Z0-9][A-Z0-9\s.\-]{7,30}/gi)||[];
+      chunks.forEach(chunk=>add(chunk,120,'label'));
     }
-    return '';
+
+    const spaced=normalizeOcrDigits(raw).match(/(?:\d[\s.\-]*){10,20}/g)||[];
+    spaced.forEach(chunk=>add(chunk,55,'global numeric'));
+
+    const mixed=normalizeOcrDigits(raw).match(/\b[A-Z0-9]{10,24}\b/g)||[];
+    mixed.forEach(chunk=>add(chunk,35,'global mixed'));
+
+    return candidates.sort((a,b)=>b.score-a.score||Math.abs(a.value.length-13)-Math.abs(b.value.length-13));
+  }
+
+  function extractOcrReference(text) {
+    return referenceCandidates(text)[0]?.value || '';
   }
 
   function dateToIso(year, month, day) {
@@ -717,27 +757,50 @@
   function matchGcashAccount(text) {
     const raw = String(text || '');
     const compact = normalizeIdentifier(raw);
-    const digitText = raw.replace(/\D/g, '');
+    const digitText = normalizeOcrDigits(raw).replace(/\D/g, '');
     const scored = GCASH_ACCOUNT_CLUES.map((clue) => {
       let score = 0;
       const matched = [];
-      for (const suffix of clue.user_id_suffixes) {
+      for (const suffix of clue.user_id_suffixes || []) {
         if (compact.includes(normalizeIdentifier(suffix))) {
-          score += 100;
+          score += 120;
           matched.push('User ID');
           break;
         }
       }
-      for (const prefix of clue.mobile_prefixes) {
-        if (digitText.includes(String(prefix).replace(/\D/g, ''))) {
-          score += 80;
+      for (const prefix of clue.mobile_prefixes || []) {
+        const digits=String(prefix).replace(/\D/g,'');
+        if (digits && digitText.includes(digits)) {
+          score += 100;
           matched.push('mobile');
           break;
         }
       }
-      if (clue.masked_name_patterns.some((pattern) => pattern.test(raw))) {
-        score += 30;
+      if ((clue.masked_name_patterns || []).some((pattern) => pattern.test(raw))) {
+        score += 55;
         matched.push('masked name');
+      }
+      for(const alias of clue.aliases || []){
+        const token=normalizeIdentifier(alias);
+        if(token.length>=4 && compact.includes(token)){
+          score += token.length>=8?70:45;
+          matched.push('name');
+          break;
+        }
+      }
+
+      const liveAccount=TF.state.accounts.find(account=>normalizeIdentifier(account.name).includes(normalizeIdentifier(clue.account_name).replace(/^GCASH/,''))||normalizeIdentifier(clue.account_name).includes(normalizeIdentifier(account.name).replace(/^GCASH/,'')));
+      if(liveAccount){
+        const liveTokens=String(liveAccount.name||'').toUpperCase().replace(/GCASH/g,'').split(/[^A-Z0-9]+/).filter(token=>token.length>=4);
+        if(liveTokens.some(token=>compact.includes(normalizeIdentifier(token)))){
+          score+=35;
+          matched.push('live account name');
+        }
+        const liveDigits=String(liveAccount.name||'').replace(/\D/g,'');
+        if(liveDigits.length>=7 && digitText.includes(liveDigits.slice(0,7))){
+          score+=110;
+          matched.push('live account number');
+        }
       }
       return { clue, score, matched };
     }).filter((row) => row.score > 0).sort((a, b) => b.score - a.score);
@@ -751,8 +814,8 @@
     return {
       id,
       label: winner.clue.account_name,
-      matched: winner.matched,
-      confidence: winner.score >= 80 ? 'high' : 'medium'
+      matched: [...new Set(winner.matched)],
+      confidence: winner.score >= 90 ? 'high' : winner.score >= 45 ? 'medium' : 'low'
     };
   }
 
