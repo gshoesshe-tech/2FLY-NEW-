@@ -388,8 +388,8 @@
           '<label class="' + (record.fulfillment === 'jnt' && String(record.shipping_fee).trim() === '' ? 'field-attention' : '') + '">Customer shipping fee' +
             '<input type="number" min="0" step="0.01" placeholder="' + (record.fulfillment === 'jnt' ? 'Auto from payment proof' : '₱0') + '" data-ai-field="shipping_fee" data-id="' + record.id + '" value="' + TF.esc(shippingValue) + '"' + (shippingDisabled || record.saved ? ' disabled' : '') + '>' +
             '<small>' + (record.fulfillment === 'jnt'
-              ? (record.shipping_fee_source === 'payment'
-                ? 'Auto-calculated from payment: amount sent − product total.'
+              ? (['payment','payment_sum'].includes(record.shipping_fee_source)
+                ? 'Auto-calculated from entered payments: total sent − product total.'
                 : 'Upload the payment proof to calculate shipping automatically, or enter it manually.')
               : record.fulfillment ? fulfillmentLabel(record.fulfillment) + ': customer shipping charge is ₱0.' : 'Choose fulfillment first.') + '</small>' +
           '</label>' +
@@ -693,7 +693,9 @@
         record.fulfillment = fulfillment;
         if (fulfillment !== 'jnt') record.shipping_fee = '0';
       }
-      if (account && !record.payment_account_id) record.payment_account_id = account;
+      if (account) {
+        activePaymentSlots(record).forEach(({state:payment})=>{ if(!payment.payment_account_id) payment.payment_account_id=account; });
+      }
       if (record.payment_amount_auto) record.payment_amount = expectedTotal(record);
     }
     render();
@@ -701,6 +703,35 @@
   }
 
   function handleInput(event) {
+    const paymentField=event.target.dataset.aiPaymentField;
+    if(paymentField){
+      const id=event.target.dataset.id;
+      const slot=Number(event.target.dataset.slot||1);
+      const record=records.find(row=>row.id===id);
+      const payment=record?paymentState(record,slot):null;
+      if(!record||!payment||record.saved) return;
+
+      if(paymentField==='payment_enabled'){
+        payment.payment_enabled=event.target.checked;
+        if(slot===1 && payment.payment_enabled && payment.payment_amount_auto) payment.payment_amount=expectedTotal(record);
+        record.active_payment_slot=slot;
+        recalculateShippingFromPayments(record);
+        render();
+        return;
+      }
+
+      payment[paymentField]=event.target.value;
+      if(paymentField==='payment_amount'){
+        payment.payment_amount_auto=false;
+        recalculateShippingFromPayments(record);
+      }
+      if(paymentField==='payment_reference'){
+        payment.duplicate_payment_refs=[];
+      }
+      refreshDerived(record);
+      return;
+    }
+
     const field = event.target.dataset.aiField;
     const id = event.target.dataset.id;
     if (!field || !id) return;
@@ -716,7 +747,7 @@
 
     record[field] = event.target.value;
     if (field === 'fulfillment') {
-      if (record.ocr_amount !== null) applyPaymentAmountToShipping(record, record.ocr_amount);
+      if (activePaymentSlots(record).some(({state})=>TF.num(state.payment_amount)>0)) recalculateShippingFromPayments(record);
       else if (record.fulfillment !== 'jnt') {
         record.shipping_fee = '0';
         record.shipping_fee_source = 'fulfillment';
@@ -726,6 +757,7 @@
         record.shipping_fee_source = '';
       }
       if (record.payment_amount_auto) record.payment_amount = expectedTotal(record);
+      recalculateShippingFromPayments(record);
       render();
       return;
     }
@@ -739,7 +771,7 @@
     }
     if (field === 'payment_amount') {
       record.payment_amount_auto = false;
-      if (record.fulfillment === 'jnt') applyPaymentAmountToShipping(record, record.payment_amount);
+      recalculateShippingFromPayments(record);
       refreshDerived(record);
       return;
     }
@@ -1111,6 +1143,15 @@
   }
 
   function handleClick(event) {
+    const paymentTab=event.target.closest('[data-ai-payment-tab]');
+    if(paymentTab){
+      const record=records.find(row=>row.id===paymentTab.dataset.id);
+      if(record){
+        record.active_payment_slot=Number(paymentTab.dataset.aiPaymentTab||1);
+        render();
+      }
+      return;
+    }
     const save = event.target.closest('[data-ai-save]');
     if (save) {
       saveOne(save.dataset.aiSave, save);
@@ -1143,10 +1184,19 @@
         return;
       }
       handleInput(event);
+      if (event.target.dataset.aiPaymentField === 'payment_reference') {
+        const record=records.find(row=>row.id===event.target.dataset.id);
+        const payment=record?paymentState(record,Number(event.target.dataset.slot||1)):null;
+        if(record&&payment&&!record.saved){
+          await checkPaymentReferenceDuplicate(record,payment);
+          render();
+        }
+        return;
+      }
       if (event.target.dataset.aiField === 'payment_reference') {
         const record = records.find((row) => row.id === event.target.dataset.id);
         if (record && !record.saved) {
-          await checkPaymentReferenceDuplicate(record);
+          await checkPaymentReferenceDuplicate(record,record);
           render();
         }
       }
