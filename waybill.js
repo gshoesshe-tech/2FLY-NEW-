@@ -367,7 +367,7 @@
   async function fetchAll() {
     const all = [];
     for (let from=0; from<100000; from+=1000) {
-      const result = await TF.state.supa.from('v_fulfillment_shipments_v2').select('*')
+      const result = await TF.state.supa.from('v_current_fulfillment_shipments_v1').select('*')
         .order('order_date',{ascending:true}).order('parcel_number',{ascending:true}).range(from,from+999);
       if (result.error) throw result.error;
       const page = result.data || [];
