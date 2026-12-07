@@ -73,6 +73,7 @@
   }
 
   function refreshCounts() {
+    if (TF.$('shipTotal')) TF.$('shipTotal').textContent = shipments.length.toLocaleString();
     TF.$('shipNeedsWaybill').textContent = shipments.filter(r => r.status === 'needs_waybill').length.toLocaleString();
     TF.$('shipAwaitingPickup').textContent = shipments.filter(r => r.status === 'awaiting_pickup').length.toLocaleString();
     TF.$('shipAwaitingTracking').textContent = shipments.filter(r => r.status === 'awaiting_tracking').length.toLocaleString();
@@ -94,34 +95,55 @@
     return `<strong>${TF.esc(row.tracking_number || '—')}</strong>`;
   }
 
+  function shipmentActionButton(row) {
+    if (invoiceMissing(row)) return `<button class="shipment-next-btn invoice" data-shipment-next="invoice" data-id="${row.id}">▤ Mark Invoice Sent</button>`;
+    if (row.status==='needs_waybill') return `<button class="shipment-next-btn" data-shipment-next="waybill" data-id="${row.id}">▣ Waybill Created</button>`;
+    if (row.status==='awaiting_pickup') return `<button class="shipment-next-btn pickup" data-shipment-next="pickup" data-id="${row.id}">▱ Confirm Pickup</button>`;
+    if (row.status==='awaiting_tracking') return `<div class="shipment-tracking-action"><input data-tracking-input="${row.id}" placeholder="Enter actual J&T tracking" value="${TF.esc(row.tracking_number||'')}"><button class="shipment-next-btn" data-shipment-next="ship" data-id="${row.id}">↗ Save Tracking</button></div>`;
+    return `<button class="shipment-detail-btn" data-open-shipment="${row.id}">View Details</button>`;
+  }
+
+  function sectionRows(rows,label,tone,subtitle) {
+    if (!rows.length) return '';
+    return `<section class="shipment-stage-section ${tone}">
+      <header class="shipment-stage-head"><div><h4>${label} <span>${rows.length}</span></h4><p>${subtitle}</p></div></header>
+      <div class="shipment-stage-table-wrap"><table class="shipment-stage-table">
+        <thead><tr><th></th><th>Shipment ID</th><th>Parcel</th><th>Customer</th><th>Order No.</th><th>Items</th><th>J&T Status</th><th>Created</th><th>Next Step</th></tr></thead>
+        <tbody>${rows.map(row=>`<tr data-shipment-row="${row.id}" class="${isOverdue(row)?'is-overdue':''}">
+          <td><input type="checkbox" data-select-shipment="${row.id}" ${selected.has(row.id)?'checked':''}></td>
+          <td><strong>${TF.esc(row.shipment_id)}</strong></td>
+          <td><strong>Parcel ${row.parcel_number}</strong><small>${TF.esc(row.jt_order_number||'No J&T order #')}</small></td>
+          <td><strong>${TF.esc(row.customer_name||'—')}</strong><small>${TF.esc(row.phone||'')}</small></td>
+          <td><a href="./orderpage.html?open=${encodeURIComponent(row.order_id)}">${TF.esc(row.order_number)}</a></td>
+          <td><strong>${TF.num(row.total_quantity).toLocaleString()} pcs</strong></td>
+          <td>${queuePill(row)}</td>
+          <td><strong>${TF.formatDate(row.created_at)}</strong><small>${TF.formatDateTime(row.created_at).split('·').pop()||''}</small></td>
+          <td>${shipmentActionButton(row)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+    </section>`;
+  }
+
   function renderTable() {
-    const rows = filteredRows();
-    TF.$('shipmentResultCount').textContent = `${rows.length.toLocaleString()} parcel${rows.length === 1 ? '' : 's'} in this view`;
-    if (!rows.some(row => row.id === selectedId)) selectedId = rows[0]?.id || null;
+    const rows=filteredRows();
+    TF.$('shipmentResultCount').textContent=`${rows.length.toLocaleString()} parcel${rows.length===1?'':'s'} in this view`;
+    const needs=rows.filter(r=>r.status==='needs_waybill');
+    const pickup=rows.filter(r=>r.status==='awaiting_pickup');
+    const tracking=rows.filter(r=>r.status==='awaiting_tracking');
+    const invoices=rows.filter(invoiceMissing);
+    const shipped=rows.filter(r=>r.status==='shipped'&&!invoiceMissing(r));
+    const delivered=rows.filter(r=>r.status==='delivered'&&!invoiceMissing(r));
 
-    TF.$('shipmentTable').innerHTML = `<table class="waybill-table shipment-table">
-      <thead><tr>
-        <th><input id="shipmentSelectAll" type="checkbox" aria-label="Select all visible"></th>
-        <th>Shipment</th><th>Order</th><th>Customer</th><th>Parcel</th><th>Queue</th><th>Waiting</th><th>J&T / Tracking</th><th></th>
-      </tr></thead>
-      <tbody>${rows.map(row => `<tr class="${isOverdue(row) ? 'packing-row-overdue' : ''} ${row.id === selectedId ? 'selected' : ''}" data-shipment-row="${row.id}">
-        <td><input type="checkbox" data-select-shipment="${row.id}" ${selected.has(row.id) ? 'checked' : ''}></td>
-        <td><strong>${TF.esc(row.shipment_id)}</strong><small>${TF.formatDateTime(row.created_at)}</small></td>
-        <td><strong>${TF.esc(row.order_number)}</strong><small>${TF.formatDate(row.order_date)}</small></td>
-        <td><strong>${TF.esc(row.customer_name || '—')}</strong><small>${TF.esc(row.phone || '')}</small></td>
-        <td><strong>${row.parcel_number}</strong><small>of ${shipments.filter(x => x.order_id === row.order_id).length}</small></td>
-        <td>${queuePill(row)}${invoiceMissing(row) ? '<small class="warn-text">Invoice not sent</small>' : ''}</td>
-        <td><strong>${waitingDays(row)}d</strong><small>${TF.formatDateTime(stageSince(row))}</small></td>
-        <td><small>${TF.esc(row.jt_order_number || 'No J&T order #')}</small>${trackingCell(row)}</td>
-        <td><button class="btn small" type="button" data-open-shipment="${row.id}">Open</button></td>
-      </tr>`).join('') || '<tr><td colspan="9" class="empty">No shipments match this view.</td></tr>'}</tbody>
-    </table>`;
+    TF.$('shipmentTable').innerHTML=
+      sectionRows(needs,'Needs Waybill','needs','Shipments ready for J&T waybill creation.')+
+      sectionRows(pickup,'Awaiting Pickup','pickup','Waybill created. Ready for physical J&T pickup.')+
+      sectionRows(tracking,'Awaiting Tracking','tracking','Picked up by J&T. Enter the actual tracking number to continue.')+
+      sectionRows(invoices,'Invoice Not Sent','invoice','Shipment completed but invoice confirmation is still pending.')+
+      sectionRows(shipped,'Shipped','done','Tracking saved and parcel shipped.')+
+      sectionRows(delivered,'Delivered','done','Completed J&T parcels.')+
+      (!rows.length?'<div class="empty shipment-empty">No shipments match this view.</div>':'');
 
-    TF.$('shipmentSelectAll')?.addEventListener('change', (event) => {
-      rows.forEach(row => event.target.checked ? selected.add(row.id) : selected.delete(row.id));
-      renderTable();
-    });
-    renderPanel().catch(error => TF.fail(error,'Shipment panel failed'));
+    TF.$('shipmentPanel')?.classList.add('hidden');
   }
 
   async function signedFileUrl(path) {
@@ -352,7 +374,7 @@
     ['shipmentQueue','shipmentDateStart','shipmentDateEnd','shipmentSort'].forEach(id => TF.$(id).addEventListener('change',renderTable));
     TF.$('shipmentClear').addEventListener('click',() => {
       TF.$('shipmentSearch').value='';
-      TF.$('shipmentQueue').value='needs_waybill';
+      TF.$('shipmentQueue').value='all';
       TF.$('shipmentDateStart').value='';
       TF.$('shipmentDateEnd').value='';
       TF.$('shipmentSort').value='oldest';
@@ -369,10 +391,37 @@
         check.checked ? selected.add(check.dataset.selectShipment) : selected.delete(check.dataset.selectShipment);
         return;
       }
+
+      const next=event.target.closest('[data-shipment-next]');
+      if (next) {
+        const row=shipments.find(item=>item.id===next.dataset.id);
+        if (!row) return;
+        const action=next.dataset.shipmentNext;
+        (async()=>{
+          if(action==='waybill') {
+            const jt=prompt('J&T order number (optional):',row.jt_order_number||'');
+            if(jt===null) return;
+            await shipmentAction(row,'waybill',{jt});
+          }
+          if(action==='pickup') {
+            if(confirm('Confirm this physical parcel was handed to J&T?')) await shipmentAction(row,'pickup');
+          }
+          if(action==='ship') {
+            const tracking=document.querySelector(`[data-tracking-input="${row.id}"]`)?.value.trim()||'';
+            await shipmentAction(row,'ship',{tracking});
+          }
+          if(action==='invoice') await markInvoice(row.order_id);
+        })().catch(e=>TF.fail(e,'Shipment update failed'));
+        return;
+      }
+
       const open=event.target.closest('[data-open-shipment]');
-      const row=event.target.closest('[data-shipment-row]');
-      const id=open?.dataset.openShipment || row?.dataset.shipmentRow;
-      if (id && !event.target.matches('input')) { selectedId=id; renderTable(); }
+      if (open) {
+        selectedId=open.dataset.openShipment;
+        const panel=TF.$('shipmentPanel');
+        panel?.classList.remove('hidden');
+        renderPanel().catch(e=>TF.fail(e,'Shipment panel failed'));
+      }
     });
     TF.$('bulkWaybillBtn').addEventListener('click',()=>bulkAction('waybill').catch(e=>TF.fail(e,'Bulk waybill failed')));
     TF.$('bulkPickupBtn').addEventListener('click',()=>bulkAction('pickup').catch(e=>TF.fail(e,'Bulk pickup failed')));
