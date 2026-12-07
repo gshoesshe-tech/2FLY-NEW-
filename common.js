@@ -338,7 +338,7 @@
     if (document.querySelector('.mobile-app-header')) return;
 
     const active = document.body.dataset.page || '';
-    const homeHref = isManagement() ? './dashboard.html' : './orderpage.html';
+    const homeHref = defaultLandingPage();
     const canOrders = can('create_orders') || can('edit_orders') || can('confirm_payments');
     const canPacking = can('edit_orders') || isManagement();
     const canShipment = can('update_tracking') || can('edit_orders') || isManagement();
@@ -363,7 +363,7 @@
     const bottom = document.createElement('nav');
     bottom.className='mobile-bottom-nav';
     bottom.innerHTML=items.map(([key,href,icon,label])=>`
-      <a href="${href}" class="${active===key || (key==='home' && ((isManagement()&&active==='dashboard')||(!isManagement()&&active==='orders'))) ? 'active':''}">
+      <a href="${href}" class="${active===key || (key==='home' && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('orderpage')&&active==='orders')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
         <span>${icon}</span><small>${label}</small>
       </a>`).join('')+`
       <button type="button" data-mobile-more><span>☰</span><small>More</small></button>`;
