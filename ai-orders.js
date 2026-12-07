@@ -258,7 +258,8 @@
       const prefix='Payment '+slot+': ';
       if (TF.num(payment.payment_amount) <= 0) list.push(prefix+'amount is required.');
       if (!payment.payment_account_id) list.push(prefix+'select the receiving account.');
-      if (payment.payment_method === 'gcash' && !String(payment.payment_reference||'').trim()) list.push(prefix+'GCash reference number is required.');
+      if (payment.ocr_status==='reading') list.push(prefix+'Wait for the screenshot reader to finish.');
+      if (payment.payment_method === 'gcash' && !validGcashReference(payment.payment_reference)) list.push(prefix+'Enter the exact 13-digit GCash reference from the receipt.');
       if (payment.payment_method === 'gcash' && !payment.payment_proof) list.push(prefix+'GCash payment proof is required.');
       if ((payment.duplicate_payment_refs||[]).length) list.push(prefix+'this GCash reference number is already used on another payment.');
     }
@@ -309,7 +310,7 @@
             '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><small>'+(payment.payment_proof?TF.esc(payment.payment_proof.name)+' selected':'Upload this transfer screenshot. OCR will read amount, reference, date, and receiving account.')+'</small></label>'+
             '<div class="span-2">'+paymentOcrHtml(payment)+'</div>'+
             '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-payment-field="payment_amount" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.num(shownAmount).toFixed(2)+'"'+(record.saved?' disabled':'')+'></label>'+
-            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="GCash reference"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="13-digit GCash reference"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Receiving account<select data-ai-payment-field="payment_account_id" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'>'+accountOptions(payment.payment_account_id)+'</select></label>'+
             '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||TF.today())+'"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Method<select data-ai-payment-field="payment_method" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><option value="gcash"'+(payment.payment_method==='gcash'?' selected':'')+'>GCash</option><option value="cash"'+(payment.payment_method==='cash'?' selected':'')+'>Cash</option><option value="bank"'+(payment.payment_method==='bank'?' selected':'')+'>Bank</option><option value="other"'+(payment.payment_method==='other'?' selected':'')+'>Other</option></select></label>'+
@@ -827,46 +828,33 @@
       .replace(/B/g,'8');
   }
 
-  function referenceCandidates(value) {
-    const raw=String(value||'');
-    const candidates=[];
-    const seen=new Set();
-    const add=(candidate,score,source)=>{
-      const cleaned=normalizeOcrDigits(candidate).replace(/[^0-9A-Z]/g,'');
-      if(cleaned.length<8||cleaned.length>24) return;
-      if(/^09\d{9}$/.test(cleaned)||/^639\d{9}$/.test(cleaned)) return;
-      if(/^20\d{6,12}$/.test(cleaned)&&cleaned.length<=14) score-=15;
-      if(/^\d+$/.test(cleaned)){
-        if(cleaned.length===13) score+=35;
-        else if(cleaned.length>=11&&cleaned.length<=16) score+=20;
-      }
-      if(seen.has(cleaned)) return;
-      seen.add(cleaned);
-      candidates.push({value:cleaned,score,source});
-    };
-
-    const lines=raw.split('\n').map(line=>line.trim()).filter(Boolean);
-    for(let i=0;i<lines.length;i++){
-      const line=lines[i];
-      const isRef=/(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))/i.test(line);
-      if(!isRef) continue;
-      const joined=line+' '+(lines[i+1]||'');
-      const tail=joined.replace(/^.*?(?:ref(?:erence)?(?:\s*(?:no|number|#|id))?|transaction\s*(?:no|number|id)|txn\s*(?:no|id)|trace\s*(?:no|number|id))[\s:.\-#]*/i,'');
-      const chunks=tail.match(/[A-Z0-9][A-Z0-9\s.\-]{7,30}/gi)||[];
-      chunks.forEach(chunk=>add(chunk,120,'label'));
-    }
-
-    const spaced=normalizeOcrDigits(raw).match(/(?:\d[\s.\-]*){10,20}/g)||[];
-    spaced.forEach(chunk=>add(chunk,55,'global numeric'));
-
-    const mixed=normalizeOcrDigits(raw).match(/\b[A-Z0-9]{10,24}\b/g)||[];
-    mixed.forEach(chunk=>add(chunk,35,'global mixed'));
-
-    return candidates.sort((a,b)=>b.score-a.score||Math.abs(a.value.length-13)-Math.abs(b.value.length-13));
+  // Native GCash receipt references contain exactly 13 digits.
+  // Never convert letters to digits or guess from unrelated receipt text.
+  function validGcashReference(value) {
+    return /^\d{13}$/.test(String(value||'').trim());
   }
-
+  function referenceCandidates(value) {
+    const lines=String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+    const candidates=new Set();
+    const label=/\b(?:ref(?:erence)?(?:\s*(?:no\.?|number|#|id))?|transaction\s*(?:no\.?|number|id)|txn\s*(?:no\.?|id)|trace\s*(?:no\.?|number|id))(?=\s|[:.#-]|\d|$)[\s:.#-]*/i;
+    for(let i=0;i<lines.length;i++){
+      const line=lines[i],match=label.exec(line);
+      if(!match)continue;
+      let tail=line.slice(match.index+match[0].length).trim();
+      if(!tail)tail=lines[i+1]||'';
+      const literal=tail.match(/^(\d{13})(?![\dA-Za-z])/);
+      if(literal){candidates.add(literal[1]);continue;}
+      const grouped=tail.match(/^(\d+(?:[ \t-]+\d+)+)(?![\dA-Za-z])/);
+      if(grouped){
+        const raw=grouped[1],digits=raw.replace(/[ \t-]/g,'');
+        if(digits.length===13)candidates.add(digits);
+      }
+    }
+    return [...candidates];
+  }
   function extractOcrReference(text) {
-    return referenceCandidates(text)[0]?.value || '';
+    const candidates=referenceCandidates(text);
+    return candidates.length===1?candidates[0]:'';
   }
 
   function dateToIso(year, month, day) {
@@ -1089,6 +1077,25 @@
     }
   }
 
+  async function prepareReferenceCrop(file){
+    if(!('createImageBitmap' in window))return null;
+    let bitmap;
+    try{
+      bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+      if(bitmap.height<bitmap.width*1.2)return null;
+      // Tall Express Send receipts place the reference beneath Total Amount Sent.
+      // Crop a broad band, including the label; never accept unlabelled digits.
+      const top=Math.floor(bitmap.height*.32),height=Math.ceil(bitmap.height*.34);
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(3,Math.max(1,1600/bitmap.width));
+      canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(height*scale);
+      const ctx=canvas.getContext('2d');if(!ctx)return null;
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,top,bitmap.width,height,0,0,canvas.width,canvas.height);
+      return await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    }catch(e){return null;}finally{bitmap?.close?.();}
+  }
+
   async function recognizePaymentText(record,payment,slot,file){
     updateOcrStatus(record,payment,slot,'Starting reader…',0);
     const first=await window.Tesseract.recognize(file,'eng',{
@@ -1111,6 +1118,15 @@
       reference=extractOcrReference(text);
       account=extractOcrAccount(text);
     }
+    if(!reference&&referenceCandidates(text).length===0){
+      const crop=await prepareReferenceCrop(file);
+      if(crop){
+        updateOcrStatus(record,payment,slot,'Checking receipt reference area…',100);
+        const third=await window.Tesseract.recognize(crop,'eng');
+        const croppedText=normalizeOcr(third?.data?.text||'');
+        reference=extractOcrReference(croppedText);
+      }
+    }
     return {text,reference,account};
   }
 
@@ -1127,6 +1143,7 @@
     }
 
     const recognized=await recognizePaymentText(record,payment,slot,file);
+    if(payment.payment_proof!==file)return;
     const text=recognized.text;
     const amount = extractOcrAmount(text, TF.num(payment.payment_amount)||expectedTotal(record));
     const reference = recognized.reference;
@@ -1153,7 +1170,7 @@
       detected.push('reference ' + reference);
       await checkPaymentReferenceDuplicate(record,payment);
       if ((payment.duplicate_payment_refs||[]).length) detected.push('duplicate reference found');
-    } else missing.push('reference');
+    } else missing.push('reference — enter the exact 13 digits manually; no reference guessed');
     if (paymentDate) {
       payment.payment_date = paymentDate;
       detected.push('date ' + paymentDate);
@@ -1166,7 +1183,7 @@
       missing.push('receiving account');
     }
 
-    payment.ocr_status = detected.length ? 'done' : 'error';
+    payment.ocr_status = detected.length && reference ? 'done' : 'error';
     payment.ocr_message = detected.length
       ? 'Detected ' + detected.join(' · ') + (missing.length ? '. Check manually: ' + missing.join(', ') + '.' : '.')
       : 'Could not confidently read the payment details. Keep the screenshot attached and enter the fields manually.';
@@ -1181,6 +1198,9 @@
     if (!record || !payment || record.saved) return;
     const file = input.files && input.files[0] ? input.files[0] : null;
     payment.payment_proof = file;
+    payment.payment_reference='';
+    payment.ocr_reference='';
+    payment.duplicate_payment_refs=[];
     payment.payment_enabled=Boolean(file)||payment.payment_enabled;
     payment.ocr_status = file ? 'reading' : '';
     payment.ocr_message = file ? 'Preparing screenshot…' : '';
@@ -1193,6 +1213,7 @@
     try {
       await readPaymentScreenshot(record,payment,slot,file);
     } catch (error) {
+      if(payment.payment_proof!==file)return;
       console.error('Payment screenshot OCR failed:', error);
       payment.ocr_status = 'error';
       payment.ocr_message = 'Automatic reading failed. The screenshot is still attached; enter the payment details manually.';
