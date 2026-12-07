@@ -899,11 +899,17 @@
 
   function resolveCashAccountId(accountName) {
     const wanted = normalizeIdentifier(accountName);
-    const match = TF.state.accounts.find((account) => {
-      const live = normalizeIdentifier(account.name);
-      return live === wanted || live.startsWith(wanted) || wanted.startsWith(live);
-    });
-    return match ? match.id : '';
+    if(!wanted) return '';
+
+    const exact=TF.state.accounts.find(account=>normalizeIdentifier(account.name)===wanted);
+    if(exact) return exact.id;
+
+    const specific=TF.state.accounts
+      .map(account=>({account,live:normalizeIdentifier(account.name)}))
+      .filter(({live})=>live.length>5 && live!=='GCASH' && (live.startsWith(wanted)||wanted.startsWith(live)))
+      .sort((a,b)=>b.live.length-a.live.length);
+
+    return specific[0]?.account?.id || '';
   }
 
   function matchGcashAccount(text) {
