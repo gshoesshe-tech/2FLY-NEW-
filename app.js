@@ -695,7 +695,7 @@
     TF.$('ordersTabDelayed').textContent=counts.delayed.toLocaleString();
     TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
     TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
-    TF.$('.order-workflow-tab').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
+    document.querySelectorAll('.order-workflow-tab').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
   }
 
 
@@ -1136,8 +1136,8 @@ Thank you for ordering!`
   }
 
   function activatePaymentSlot(slot) {
-    TF.$('button[data-payment-slot-tab]').forEach((button) => button.classList.toggle('active', Number(button.dataset.paymentSlotTab) === slot));
-    TF.$('#paymentSlotPanels [data-payment-slot-panel]').forEach((panel) => panel.classList.toggle('hidden', Number(panel.dataset.paymentSlotPanel) !== slot));
+    document.querySelectorAll('button[data-payment-slot-tab]').forEach((button) => button.classList.toggle('active', Number(button.dataset.paymentSlotTab) === slot));
+    document.querySelectorAll('#paymentSlotPanels [data-payment-slot-panel]').forEach((panel) => panel.classList.toggle('hidden', Number(panel.dataset.paymentSlotPanel) !== slot));
   }
 
   function renderPaymentBatch(payments, balance) {
@@ -1178,7 +1178,7 @@ Thank you for ordering!`
       </section>`;
     }).join('');
 
-    TF.$('button[data-payment-slot-tab]').forEach((button) => button.addEventListener('click', () => activatePaymentSlot(Number(button.dataset.paymentSlotTab))));
+    document.querySelectorAll('button[data-payment-slot-tab]').forEach((button) => button.addEventListener('click', () => activatePaymentSlot(Number(button.dataset.paymentSlotTab))));
     TF.$('paymentSlotPanels').addEventListener('input', refreshPaymentBatchSummary);
     TF.$('paymentSlotPanels').addEventListener('change', refreshPaymentBatchSummary);
     refreshPaymentBatchSummary();
@@ -1636,7 +1636,7 @@ Thank you for ordering!`
       TF.$('applyBulkOrderAction').addEventListener('click', () => applyBulkAction().catch((error) => TF.fail(error, 'Bulk update failed')));
       TF.$('clearBulkSelection').addEventListener('click', () => { selectedOrderIds.clear(); renderOrders(); });
       TF.$('ordersTable').addEventListener('click', tableAction);
-      TF.$('.order-workflow-tab').forEach((button) => button.addEventListener('click', () => {
+      document.querySelectorAll('.order-workflow-tab').forEach((button) => button.addEventListener('click', () => {
         orderWorkflowTab = button.dataset.orderWorkflow || 'all';
         if (orderWorkflowTab === 'delayed' || orderWorkflowTab === 'late') TF.$('orderSort').value = 'oldest_order';
         selectedOrderIds.clear();
