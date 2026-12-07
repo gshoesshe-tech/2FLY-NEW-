@@ -2,6 +2,7 @@
   'use strict';
   const TF=window.TwoFly;
   let payments=[],orderMap=new Map();
+  const selectedPayments=new Set();
 
   async function proofUrl(path){
     if(!path) return '';
@@ -47,6 +48,18 @@
     select.innerHTML='<option value="all">All Accounts</option>'+names.map(name=>`<option value="${TF.esc(name)}">${TF.esc(name)}</option>`).join('');
     if(keep==='all'||names.includes(keep)) select.value=keep;
     TF.$('payAccountCount').textContent=names.length.toLocaleString();
+    const quick=TF.$('paymentAccountQuick');
+    if(quick){
+      quick.innerHTML='<button type="button" data-account-quick="all" class="'+(select.value==='all'?'active':'')+'">All</button>'+
+        names.map(name=>'<button type="button" data-account-quick="'+TF.esc(name)+'" class="'+(select.value===name?'active':'')+'">'+TF.esc(name)+'</button>').join('');
+    }
+  }
+
+  function updateBulkBar(){
+    const bar=TF.$('paymentBulkBar');
+    if(!bar) return;
+    bar.classList.toggle('hidden',selectedPayments.size===0);
+    TF.$('paymentSelectedCount').textContent=`${selectedPayments.size} selected`;
   }
 
   async function render(){
@@ -61,7 +74,11 @@
     for(const row of rows){
       const order=orderMap.get(row.order_id)||{};
       const proof=await proofUrl(row.proof_storage_path);
-      cards.push(`<article class="payment-review-card">
+      const paid=TF.num(order.verified_total_paid);
+      const total=TF.num(order.total_due);
+      const progress=total>0?Math.max(0,Math.min(100,Math.round((paid/total)*100))):(paid>0?100:0);
+      cards.push(`<article class="payment-review-card ${selectedPayments.has(row.payment_id)?'selected':''}">
+        <label class="payment-select-box"><input type="checkbox" data-select-payment="${row.payment_id}" ${selectedPayments.has(row.payment_id)?'checked':''}><span>Select</span></label>
         <div class="payment-review-head">
           <div><strong>${TF.money(row.amount)}</strong><span class="pill warn">For Verification</span></div>
           <small>${TF.formatDateTime(row.submitted_at)}</small>
@@ -70,11 +87,17 @@
           <strong>${TF.esc(order.order_number||'Order')}</strong>
           <span>${TF.esc(order.customer_name||'—')} · ${TF.esc(order.phone||'')}</span>
         </div>
+        <div class="payment-order-progress">
+          <div><span>Total</span><strong>${TF.money(total)}</strong></div>
+          <div><span>Paid</span><strong class="text-ok">${TF.money(paid)}</strong></div>
+          <div><span>Balance</span><strong class="${TF.num(order.remaining_balance)>0?'text-danger':''}">${TF.money(order.remaining_balance||0)}</strong></div>
+          <div class="payment-progress-track"><i style="width:${progress}%"></i><span>${progress}% Paid</span></div>
+        </div>
         <div class="payment-submission-grid">
           <div><span>Receiving account</span><strong>${TF.esc(row.cash_account_name||'Unknown')}</strong></div>
           <div><span>Payment date</span><strong>${TF.formatDate(row.payment_date)}</strong></div>
           <div><span>Reference</span><strong>${TF.esc(row.reference_number||'—')}</strong></div>
-          <div><span>Remaining order balance</span><strong>${TF.money(order.remaining_balance||0)}</strong></div>
+          <div><span>This payment</span><strong>${TF.money(row.amount)}</strong></div>
         </div>
         ${row.notes?`<p class="payment-submission-note">${TF.esc(row.notes)}</p>`:''}
         <div class="payment-review-actions">
@@ -86,6 +109,37 @@
       </article>`);
     }
     TF.$('paymentVerificationList').innerHTML=cards.join('')||'<div class="empty">No payments are waiting for verification.</div>';
+    updateBulkBar();
+  }
+
+  async function confirmSelected(){
+    const account=TF.$('paymentAccountFilter').value;
+    if(account==='all') return TF.toast('Select the GCash receiving account first',true);
+    const rows=payments.filter(row=>selectedPayments.has(row.payment_id)&&row.status==='submitted');
+    if(!rows.length) return TF.toast('Select at least one payment',true);
+    if(rows.some(row=>String(row.cash_account_name||'')!==account)) return TF.toast('Selected payments must match the chosen GCash account',true);
+    const total=rows.reduce((sum,row)=>sum+TF.num(row.amount),0);
+    if(!confirm(`Confirm ${rows.length} selected payment(s) totaling ${TF.money(total)} are visible in ${account}?`)) return;
+
+    const button=TF.$('confirmSelectedPayments');
+    TF.setLoading(button,true,'Confirming…');
+    const errors=[];
+    try{
+      for(const row of rows){
+        const result=await TF.state.supa.rpc('review_submitted_payment_v16',{
+          p_payment_id:row.payment_id,
+          p_decision:'confirm',
+          p_rejection_reason:null
+        });
+        if(result.error) errors.push(`${row.payment_id}: ${result.error.message}`);
+      }
+      selectedPayments.clear();
+      await load();
+      if(errors.length) TF.toast(`${rows.length-errors.length} confirmed; ${errors.length} failed`,true);
+      else TF.toast(`${rows.length} payment(s) confirmed`);
+    } finally {
+      TF.setLoading(button,false);
+    }
   }
 
   async function review(button){
@@ -121,7 +175,11 @@
   }
 
   function bind(){
-    TF.$('paymentAccountFilter').addEventListener('change',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
+    TF.$('paymentAccountFilter').addEventListener('change',()=>{
+      selectedPayments.clear();
+      refreshFilters();
+      render().catch(e=>TF.fail(e,'Payment view failed'));
+    });
     TF.$('paymentSearch').addEventListener('input',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
     TF.$('paymentSort').addEventListener('change',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
     TF.$('paymentClear').addEventListener('click',()=>{
@@ -129,9 +187,29 @@
       render().catch(e=>TF.fail(e,'Payment view failed'));
     });
     TF.$('paymentVerificationList').addEventListener('click',event=>{
+      const select=event.target.closest('[data-select-payment]');
+      if(select){
+        select.checked?selectedPayments.add(select.dataset.selectPayment):selectedPayments.delete(select.dataset.selectPayment);
+        updateBulkBar();
+        select.closest('.payment-review-card')?.classList.toggle('selected',select.checked);
+        return;
+      }
       const button=event.target.closest('[data-payment-review]');
       if(button) review(button).catch(e=>TF.fail(e,'Payment review failed'));
     });
+    TF.$('paymentAccountQuick')?.addEventListener('click',event=>{
+      const button=event.target.closest('[data-account-quick]');
+      if(!button) return;
+      TF.$('paymentAccountFilter').value=button.dataset.accountQuick;
+      selectedPayments.clear();
+      refreshFilters();
+      render().catch(e=>TF.fail(e,'Payment view failed'));
+    });
+    TF.$('clearPaymentSelection')?.addEventListener('click',()=>{
+      selectedPayments.clear();
+      render().catch(e=>TF.fail(e,'Payment view failed'));
+    });
+    TF.$('confirmSelectedPayments')?.addEventListener('click',()=>confirmSelected().catch(e=>TF.fail(e,'Bulk payment confirmation failed')));
     window.addEventListener('twofly:refresh',()=>load().catch(e=>TF.fail(e,'Payment refresh failed')));
     setInterval(()=>{if(!document.hidden)load().catch(e=>console.warn('Payment auto-refresh failed',e));},45000);
   }
