@@ -107,6 +107,21 @@
     if (!rows.length) return '';
     return `<section class="shipment-stage-section ${tone}">
       <header class="shipment-stage-head"><div><h4>${label} <span>${rows.length}</span></h4><p>${subtitle}</p></div></header>
+      <div class="mobile-shipment-list">
+        ${rows.map(row=>`<article class="mobile-shipment-card ${isOverdue(row)?'is-overdue':''}" data-shipment-row="${row.id}">
+          <div class="mobile-shipment-head">
+            <div><strong>${TF.esc(row.shipment_id)}</strong><small>${TF.esc(row.order_number)} · Parcel ${row.parcel_number}</small></div>
+            ${queuePill(row)}
+          </div>
+          <div class="mobile-shipment-customer"><strong>${TF.esc(row.customer_name||'—')}</strong><small>${TF.esc(row.phone||'')} · ${TF.num(row.total_quantity).toLocaleString()} pcs</small></div>
+          <div class="mobile-shipment-meta">
+            <div><span>J&T Order #</span><strong>${TF.esc(row.jt_order_number||'Not yet')}</strong></div>
+            <div><span>Waiting</span><strong>${waitingDays(row)}d</strong></div>
+          </div>
+          <div class="mobile-shipment-next">${shipmentActionButton(row)}</div>
+          <button class="mobile-open-details" type="button" data-open-shipment="${row.id}">View shipment details</button>
+        </article>`).join('')}
+      </div>
       <div class="shipment-stage-table-wrap"><table class="shipment-stage-table">
         <thead><tr><th></th><th>Shipment ID</th><th>Parcel</th><th>Customer</th><th>Order No.</th><th>Items</th><th>J&T Status</th><th>Created</th><th>Next Step</th></tr></thead>
         <tbody>${rows.map(row=>`<tr data-shipment-row="${row.id}" class="${isOverdue(row)?'is-overdue':''}">
@@ -407,7 +422,7 @@
             if(confirm('Confirm this physical parcel was handed to J&T?')) await shipmentAction(row,'pickup');
           }
           if(action==='ship') {
-            const tracking=document.querySelector(`[data-tracking-input="${row.id}"]`)?.value.trim()||'';
+            const tracking=next.closest('[data-shipment-row]')?.querySelector('[data-tracking-input]')?.value.trim()||'';
             await shipmentAction(row,'ship',{tracking});
           }
           if(action==='invoice') await markInvoice(row.order_id);
