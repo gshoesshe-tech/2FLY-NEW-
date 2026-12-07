@@ -206,6 +206,12 @@
       refreshFilters();
       render().catch(e=>TF.fail(e,'Payment view failed'));
     });
+    TF.$('selectVisiblePayments')?.addEventListener('click',()=>{
+      const account=TF.$('paymentAccountFilter').value;
+      if(account==='all') return TF.toast('Choose Mona, Lorna, Myra, Marian, or another receiving account first',true);
+      filterRows().forEach(row=>selectedPayments.add(row.payment_id));
+      render().catch(e=>TF.fail(e,'Payment selection failed'));
+    });
     TF.$('clearPaymentSelection')?.addEventListener('click',()=>{
       selectedPayments.clear();
       render().catch(e=>TF.fail(e,'Payment view failed'));
