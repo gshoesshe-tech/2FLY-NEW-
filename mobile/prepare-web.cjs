@@ -1,0 +1,23 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const out = path.join(__dirname, 'www');
+const files = fs.readdirSync(root, { withFileTypes: true }).filter(f => f.isFile() && /\.(html|js|css)$/.test(f.name));
+for (const name of ['index.html','config.js','common.js','packing.js','payments.html','waybill.html']) {
+  if (!files.some(f => f.name === name)) throw Error('Missing web asset: '+name);
+}
+const config = fs.readFileSync(path.join(root,'config.js'),'utf8');
+if (!config.includes('yzzqhenrbzapnpsgwngu') || /sb_secret_|service_role/i.test(config)) throw Error('Unexpected or privileged backend configuration');
+const jwt = config.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+if (jwt && JSON.parse(Buffer.from(jwt[0].split('.')[1], 'base64url')).role !== 'anon') throw Error('Non-anon JWT');
+fs.rmSync(out,{recursive:true,force:true}); fs.mkdirSync(out,{recursive:true});
+for (const f of files) fs.copyFileSync(path.join(root,f.name),path.join(out,f.name));
+const common = path.join(out,'common.js');
+let s=fs.readFileSync(common,'utf8');
+const marker="      ['packing','./packing.html','◇','Packing',canPacking],";
+if (!s.includes(marker)) throw Error('Mobile navigation changed; inspect before building');
+s=s.replace(marker,"      ['payments','./payments.html','₱','Payments',can('confirm_payments') || isManagement()],\n"+marker);
+fs.writeFileSync(common,s);
+const css=path.join(out,'styles.css');
+fs.appendFileSync(css,'\n/* Android-only navigation fit */\n.mobile-bottom-nav { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }\n.mobile-bottom-nav > * { min-width: 0; }\n.mobile-bottom-nav small { font-size: 10px; }\n');
+console.log('Packaged '+files.length+' web assets; production source unchanged.');
