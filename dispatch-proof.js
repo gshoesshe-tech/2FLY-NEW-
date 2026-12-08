@@ -68,6 +68,7 @@
   TF.ready.then(async()=>{
     if(!TF.state.session)return;
     const holder=document.querySelector('.top-actions');if(!holder)return;
+    const dispatchLink=document.createElement('a');dispatchLink.className='btn';dispatchLink.href='https://2flydispatch.netlify.app';dispatchLink.target='_blank';dispatchLink.rel='noopener';dispatchLink.textContent='Open Dispatch';holder.append(dispatchLink);
     const button=document.createElement('button');button.type='button';button.className='btn';button.textContent='Dispatch connection';
     if(TF.isManagement())holder.append(button);
     async function check(){

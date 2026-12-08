@@ -1,8 +1,11 @@
 # Separate Dispatch / Numbers order connection
 
 Numbers (`https://2flydigit.netlify.app`) remains the source of orders.
-Dispatch (`https://2flyshipment.netlify.app`, repo `gshoesshe-tech/dispatch`)
+Dispatch (`https://2flydispatch.netlify.app`, repo `gshoesshe-tech/dispatch`)
 retains D1 staff-key login and its existing private R2 photo store.
+The repository is deployed to 2flydispatch by Netlify. The older manually
+deployed 2flyshipment site remains an allowed origin; update that site separately
+if staff still use its URL. Both use the same backend and existing staff keys.
 
 ## Rollout
 

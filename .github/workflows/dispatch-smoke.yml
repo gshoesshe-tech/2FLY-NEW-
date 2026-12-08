@@ -66,5 +66,6 @@ jobs:
           check_origin "https://2flyfigures.netlify.app" "/integrated/me" "401"
 
           check_origin "https://2flydigit.netlify.app" "/integrated/me" "401"
+          check_origin "https://2flydispatch.netlify.app" "/me" "401"
           check_origin "https://2flyshipment.netlify.app" "/version" "200"
           curl -fsS -H "Origin: https://2flyshipment.netlify.app" "$worker/version" | python3 -c 'import json,sys; assert json.load(sys.stdin)["version"] == "numbers-bridge-v1"'
