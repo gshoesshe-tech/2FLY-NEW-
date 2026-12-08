@@ -41,16 +41,10 @@ jobs:
           aapt_path="$ANDROID_HOME/build-tools/36.0.0/aapt"
           "$aapt_path" dump badging 2FLY-STAFF-v2-debug.apk | tee apk-info.txt
           grep -F "name='com.twofly.staff' versionCode='2' versionName='2.0.0'" apk-info.txt
-          unzip -Z1 2FLY-STAFF-v2-debug.apk | grep -Fx 'assets/public/notebook.html'
-          unzip -Z1 2FLY-STAFF-v2-debug.apk | grep -Fx 'assets/public/legacy.html'
-          if unzip -Z1 2FLY-STAFF-v2-debug.apk | grep -Ei '\\.sql
-      - uses: actions/upload-artifact@v4
-        with:
-          name: 2FLY-STAFF-v2-debug
-          path: mobile/2FLY-STAFF-v2-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-; then exit 1; fi
+          unzip -Z1 2FLY-STAFF-v2-debug.apk > apk-files.txt
+          grep -Fx 'assets/public/notebook.html' apk-files.txt
+          grep -Fx 'assets/public/legacy.html' apk-files.txt
+          if grep -Ei '[.]sql$' apk-files.txt; then exit 1; fi
           sha256sum 2FLY-STAFF-v2-debug.apk
       - uses: actions/upload-artifact@v4
         with:
