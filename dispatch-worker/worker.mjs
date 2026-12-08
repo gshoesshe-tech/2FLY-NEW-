@@ -1,4 +1,5 @@
-// Cloudflare D1 + private R2. Deploy this entire file as the Worker entry point.
+// Cloudflare D1 + private R2. Deploy the dispatch-worker folder with Wrangler.
+import {createNumbersBridge} from './numbers-bridge.mjs';
 const LIMIT=600000, encoder=new TextEncoder();
 const err=(message,status=400)=>Object.assign(new Error(message),{status});
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -8,6 +9,7 @@ const validID=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 export async function hash(s){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');}
 function randomKey(){return [...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');}
 const stmt=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
+const numbers=createNumbersBridge({stmt,err,json,bodyJSON,hash,supaFetch});
 let integratedSchemaReady=false;
 const INTEGRATED_SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS dispatch_orders (
@@ -168,6 +170,7 @@ export function transition(r,action,id,d,staff,at=nowISO()){
  if(action==='create'){
   if(!['shipped','missing'].includes(d.kind))throw err('Invalid record type.');
   r={id,kind:d.kind,status:d.kind==='shipped'?'packed':'pending',customer:text(d,'customer',150,true),reference:text(d,'reference',100,true),missing:text(d,'missing',4000,d.kind==='missing'),courier:'',tracking:'',notes:text(d,'notes',4000),ship_date:null,retention_from:null,photos:[],history:[],created_by:staff.id,staff:staff.name,created_at:at};
+  if(d.numbers_order_id)r.numbers_order_id=d.numbers_order_id;
  }else r=structuredClone(r);
  const tracking=text(d,'tracking',150),courier=text(d,'courier',40),notes=text(d,'notes',4000),stage=d.stage||'additional';
  if(!['','J&T Express','Lalamove','Other'].includes(courier))throw err('Invalid courier.');
@@ -197,14 +200,15 @@ export function transition(r,action,id,d,staff,at=nowISO()){
  if(r.history.length>1000)throw err('Record history limit reached. Create a related record with the same reference.');
  return {record:r,photos,replayed:false};
 }
-async function save(req,env,s){const {p_action:action,p_id:id,p_data:d}=await bodyJSON(req);if(!d||typeof d!=='object')throw err('Invalid record.');const old=await stmt(env,'SELECT data,version FROM records WHERE id=?',String(id)).first();const result=transition(old?JSON.parse(old.data):null,action,id,d,s);if(result.replayed)return json(id);
+async function save(req,env,s){const {p_action:action,p_id:id,p_data:input}=await bodyJSON(req);if(!input||typeof input!=='object')throw err('Invalid record.');const old=await stmt(env,'SELECT data,version FROM records WHERE id=?',String(id)).first();const d=action==='create'&&!old?await numbers.prepareCreate(env,input,id):input;const result=transition(old?JSON.parse(old.data):null,action,id,d,s);if(result.replayed)return json(id);
  for(const p of result.photos||[]){const found=await stmt(env,"SELECT path FROM photos WHERE path=? AND owner_id=? AND state='uploaded' AND record_id IS NULL",p.path,s.id).first();if(!found)throw err('Photo is unavailable or already used. Remove it and upload again.',409);}
  const data=JSON.stringify(result.record);if(encoder.encode(data).length>1500000)throw err('Record is full. Create a related record with the same order reference.');
  try{if(!old)await stmt(env,'INSERT INTO records(id,data) VALUES(?,?)',id,data).run();else{const update=await stmt(env,'UPDATE records SET data=?,version=version+1 WHERE id=? AND version=?',data,id,old.version).run();if(!update.meta.changes)throw err('Another staff member updated this record. Retry to merge your upload.',409);}}
- catch(e){if(e.status)throw e;if(String(e).includes('PHOTO_NOT_READY'))throw err('Photo expired or was already attached. Upload it again.',409);if(String(e).includes('UNIQUE'))throw err('Record changed. Refresh and check before retrying.',409);throw e;}
+ catch(e){if(e.status)throw e;if(String(e).includes('PHOTO_NOT_READY'))throw err('Photo expired or was already attached. Upload it again.',409);if(String(e).includes('UNIQUE')){if(d.numbers_order_id&&d.kind==='shipped'){const existing=await numbers.shipment(env,d.numbers_order_id);if(existing)throw numbers.duplicate(existing.id);}throw err('Record changed. Refresh and check before retrying.',409);}throw e;}
  return json(id);
 }
 async function list(env,url){const id=url.searchParams.get('id'),ref=url.searchParams.get('reference');if(id){const r=await stmt(env,'SELECT data FROM records WHERE id=?',id).first();return json(r?[JSON.parse(r.data)]:[]);}
+ const orderId=url.searchParams.get('order_id');if(orderId){await numbers.schema(env);const rows=await stmt(env,"SELECT data FROM records WHERE json_extract(data,'$.numbers_order_id')=? AND id<>? ORDER BY created_at DESC LIMIT 50",orderId,url.searchParams.get('exclude')||'').all();return json(rows.results.map(r=>JSON.parse(r.data)));}
  if(ref){const rows=await stmt(env,'SELECT data FROM records WHERE reference=? AND id<>? ORDER BY created_at DESC LIMIT 50',ref,url.searchParams.get('exclude')||'').all();return json(rows.results.map(r=>JSON.parse(r.data)));}
  const kind=url.searchParams.get('kind')||'shipped',status=url.searchParams.get('status')||'all',q=(url.searchParams.get('q')||'').slice(0,150),offset=Math.max(0,Math.min(1000000,parseInt(url.searchParams.get('offset'))||0));
  let where='kind=?',args=[kind];if(status!=='all'){where+=' AND status=?';args.push(status);}if(q){where+=' AND (instr(lower(customer),lower(?))>0 OR instr(lower(reference),lower(?))>0 OR instr(lower(tracking),lower(?))>0)';args.push(q,q,q);}
@@ -419,11 +423,16 @@ export default {
   if(req.method==='OPTIONS')res=new Response(null,{status:204});
   else{
    const url=new URL(req.url);
-   if(url.pathname==='/login'&&req.method==='POST')res=await login(req,env);
+   if(url.pathname==='/version'&&req.method==='GET')res=json({version:'numbers-bridge-v1'});
+   else if(url.pathname==='/login'&&req.method==='POST')res=await login(req,env);
    else if(url.pathname.startsWith('/integrated/')){
     await ensureIntegratedSchema(env);
     const s=await supabaseAuth(req,env);
     if(url.pathname==='/integrated/me'&&req.method==='GET')res=json({id:s.id,name:s.name,email:s.email,role:s.role,canPack:s.canPack,canShip:s.canShip});
+    else if(url.pathname==='/integrated/bridge/status'&&req.method==='GET')res=await numbers.status(env);
+    else if(url.pathname==='/integrated/bridge/connect'&&req.method==='POST')res=await numbers.connect(env,s);
+    else if(url.pathname==='/integrated/bridge/proofs'&&req.method==='GET')res=await numbers.proofs(env,s,url);
+    else if(url.pathname==='/integrated/bridge/photo'&&req.method==='GET')res=await numbers.photo(env,s,url);
     else if(url.pathname==='/integrated/sync'&&req.method==='POST')res=await integratedSync(req,env,s,ctx);
     else if(url.pathname==='/integrated/sync-many'&&req.method==='POST')res=await integratedSyncMany(req,env,s,ctx);
     else if(url.pathname==='/integrated/dispatch'&&req.method==='GET')res=await integratedList(env,url);
@@ -450,6 +459,8 @@ export default {
     if(url.pathname==='/me'&&req.method==='GET')res=json({name:s.name,id:s.id,active:true});
     else if(url.pathname==='/logout'&&req.method==='POST'){await stmt(env,'DELETE FROM sessions WHERE token_hash=?',s.tokenHash).run();res=json({ok:true});}
     else if(url.pathname==='/records'&&req.method==='GET')res=await list(env,url);
+    else if(url.pathname==='/orders'&&req.method==='GET')res=await numbers.search(env,url);
+    else if(url.pathname==='/orders/link'&&req.method==='POST')res=await numbers.link(env,req);
     else if(url.pathname==='/save'&&req.method==='POST')res=await save(req,env,s);
     else if(url.pathname==='/photos'&&req.method==='POST')res=await upload(req,env,s);
     else if(url.pathname==='/photo'&&req.method==='GET')res=await photo(env,url,s);
@@ -462,7 +473,7 @@ export default {
   const safeMessage=e?.status
     ? e.message
     : ('Service unavailable: '+String(e?.message||e||'Unknown backend error').replace(/https?:\/\/\S+/g,'[url]').slice(0,220));
-  res=json({error:safeMessage},e.status||503);
+  res=json({error:safeMessage,...(e.record_id?{record_id:e.record_id}:{})},e.status||503);
  }
  const h=new Headers(res.headers);h.set('Vary','Origin');h.set('X-Content-Type-Options','nosniff');if(originAllowed){h.set('Access-Control-Allow-Origin',origin);h.set('Access-Control-Allow-Methods','GET, POST, OPTIONS');h.set('Access-Control-Allow-Headers','Authorization, Content-Type');h.set('Access-Control-Max-Age','600');}return new Response(res.body,{status:res.status,headers:h});
  },
