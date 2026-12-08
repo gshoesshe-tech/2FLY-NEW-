@@ -8,8 +8,25 @@ on:
       - '.github/workflows/dispatch-smoke.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: dispatch-worker
+      - run: npm test
+        working-directory: dispatch-worker
+      - run: npx wrangler deploy --dry-run
+        working-directory: dispatch-worker
   smoke:
+    needs: validate
     runs-on: ubuntu-latest
     steps:
       - name: Wait for Worker deployment and verify production origins
@@ -47,3 +64,7 @@ jobs:
           # Preserve both 2FLY Numbers frontends. No Supabase token should be 401, not 403.
           check_origin "https://2flynumbers.netlify.app" "/integrated/me" "401"
           check_origin "https://2flyfigures.netlify.app" "/integrated/me" "401"
+
+          check_origin "https://2flydigit.netlify.app" "/integrated/me" "401"
+          check_origin "https://2flyshipment.netlify.app" "/version" "200"
+          curl -fsS -H "Origin: https://2flyshipment.netlify.app" "$worker/version" | python3 -c 'import json,sys; assert json.load(sys.stdin)["version"] == "numbers-bridge-v1"'

@@ -1506,6 +1506,7 @@ Thank you for ordering!`
     TF.$('editOrderBtn').classList.toggle('hidden', !TF.can('edit_orders') || ['packing', 'ready_to_ship', 'shipped', 'delivered', 'cancelled', 'refunded'].includes(order.status));
     TF.$('cancelOrderBtn').classList.toggle('hidden', !TF.isManagement() || ['cancelled', 'refunded', 'delivered'].includes(order.status));
     TF.$('orderDialog').showModal();
+    window.NumbersDispatch?.show(order.id);
     if (focusPayment) {
       const pendingCard = TF.$('paymentSubmissionsList').querySelector('.payment-submission-card.submitted');
       if (pendingCard) pendingCard.scrollIntoView({ block: 'center' });
