@@ -1,0 +1,11 @@
+{
+  "appId": "com.twofly.staff",
+  "appName": "2FLY STAFF",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

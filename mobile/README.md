@@ -1,0 +1,4 @@
+# 2FLY STAFF V2 (internal debug)
+Based on web main 9a6e9fd9b1ef77e7538e2d6013af82397ca52efc. Same Supabase project and role permissions. Includes Current Ops / Orders split, Notebook Records, legacy handling and latest OCR. No database changes or new backend.
+Node 22+, Java 21, SDK 36. From mobile: npm install; npm run android; android\gradlew.bat -p android assembleDebug. CI produces 2FLY-STAFF-v2-debug.apk.
+This is a debug build for testing. GitHub hosted runners may sign V1 and V2 with different debug keys: uninstall V1 before installing V2 if Android reports incompatible signatures. Uninstalling clears local session data, not Supabase orders. Use approved test records only. Verify all staff roles and backend migrations before rollout. Native push, signed upgrades and update checking are separate work.
