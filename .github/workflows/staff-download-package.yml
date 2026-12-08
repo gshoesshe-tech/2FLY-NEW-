@@ -1,0 +1,37 @@
+name: Package staff download website
+on:
+  push:
+    branches: [staff-download-v1]
+    paths:
+      - 'staff-download/**'
+      - '.github/workflows/staff-download-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check staff-download/portal.js
+          node --check staff-download/config.js
+          test -s staff-download/index.html
+          test -s staff-download/style.css
+          test -s staff-download/_headers
+          curl --fail --silent --show-error --location 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4' -o /tmp/supabase.js
+          test -s /tmp/supabase.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 2FLY-STAFF-Netlify
+          path: |
+            staff-download/index.html
+            staff-download/style.css
+            staff-download/portal.js
+            staff-download/config.js
+            staff-download/_headers
+          if-no-files-found: error
+          retention-days: 14
