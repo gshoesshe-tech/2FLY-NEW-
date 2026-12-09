@@ -259,7 +259,7 @@
       if (TF.num(payment.payment_amount) <= 0) list.push(prefix+'amount is required.');
       if (!payment.payment_account_id) list.push(prefix+'select the receiving account.');
       if (payment.ocr_status==='reading') list.push(prefix+'Wait for the screenshot reader to finish.');
-      if (payment.payment_method === 'gcash' && !validGcashReference(payment.payment_reference)) list.push(prefix+'Enter the exact 13-digit GCash reference from the receipt.');
+      if (payment.payment_method === 'gcash' && !validPaymentReference(payment.payment_reference)) list.push(prefix+'Enter the exact payment reference from the receipt (GCash or bank transfer).');
       if (payment.payment_method === 'gcash' && !payment.payment_proof) list.push(prefix+'GCash payment proof is required.');
       if ((payment.duplicate_payment_refs||[]).length) list.push(prefix+'this GCash reference number is already used on another payment.');
     }
@@ -310,7 +310,7 @@
             '<label class="span-2 ai-proof-upload">Upload GCash screenshot / payment proof<input type="file" accept="image/*" data-ai-proof data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><small>'+(payment.payment_proof?TF.esc(payment.payment_proof.name)+' selected':'Upload this transfer screenshot. OCR will read amount, reference, date, and receiving account.')+'</small></label>'+
             '<div class="span-2">'+paymentOcrHtml(payment)+'</div>'+
             '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-payment-field="payment_amount" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.num(shownAmount).toFixed(2)+'"'+(record.saved?' disabled':'')+'></label>'+
-            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="13-digit GCash reference"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="Exact payment reference (GCash or bank)"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Receiving account<select data-ai-payment-field="payment_account_id" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'>'+accountOptions(payment.payment_account_id)+'</select></label>'+
             '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||TF.today())+'"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Method<select data-ai-payment-field="payment_method" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><option value="gcash"'+(payment.payment_method==='gcash'?' selected':'')+'>GCash</option><option value="cash"'+(payment.payment_method==='cash'?' selected':'')+'>Cash</option><option value="bank"'+(payment.payment_method==='bank'?' selected':'')+'>Bank</option><option value="other"'+(payment.payment_method==='other'?' selected':'')+'>Other</option></select></label>'+
@@ -828,10 +828,11 @@
       .replace(/B/g,'8');
   }
 
-  // Native GCash receipt references contain exactly 13 digits.
-  // Never convert letters to digits or guess from unrelated receipt text.
-  function validGcashReference(value) {
-    return /^\d{13}$/.test(String(value||'').trim());
+  // Receiving GCash wallets can receive native GCash or bank/e-wallet transfers.
+  // Manual entry accepts the exact printed reference, irrespective of length.
+  // OCR is intentionally stricter: require a labelled, recognizable reference.
+  function validPaymentReference(value) {
+    return /[A-Za-z0-9]/.test(String(value||'').trim());
   }
   function referenceCandidates(value) {
     const lines=String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
@@ -842,13 +843,23 @@
       if(!match)continue;
       let tail=line.slice(match.index+match[0].length).trim();
       if(!tail)tail=lines[i+1]||'';
-      const literal=tail.match(/^(\d{13})(?![\dA-Za-z])/);
-      if(literal){candidates.add(literal[1]);continue;}
+      // BDO Pay reference: preserve the complete prefix and both digit groups.
+      const bdo=tail.match(/^(BN)\s*-\s*(\d{8})\s*-\s*(\d{8})(?![A-Za-z0-9-])/i);
+      if(bdo){candidates.add(bdo[1].toUpperCase()+'-'+bdo[2]+'-'+bdo[3]);continue;}
+      // Native GCash can print its 13 digits in groups.
       const grouped=tail.match(/^(\d+(?:[ \t-]+\d+)+)(?![\dA-Za-z])/);
       if(grouped){
-        const raw=grouped[1],digits=raw.replace(/[ \t-]/g,'');
-        if(digits.length===13)candidates.add(digits);
+        const digits=grouped[1].replace(/[ \t-]/g,'');
+        if(digits.length===13){candidates.add(digits);continue;}
       }
+      // Other providers can print a different length of numeric reference.
+      // Never take a numeric prefix from an alphanumeric token or date/amount.
+      const literal=tail.match(/^(\d{6,32})(?![\dA-Za-z-]|[.,/]\d)/);
+      if(literal&&!/^09\d{9}$/.test(literal[1])&&!/^639\d{9}$/.test(literal[1])){
+        candidates.add(literal[1]);
+      }
+      // Unknown mixed-letter formats remain available for exact manual entry;
+      // do not guess or convert letters to digits.
     }
     return [...candidates];
   }
@@ -1170,7 +1181,7 @@
       detected.push('reference ' + reference);
       await checkPaymentReferenceDuplicate(record,payment);
       if ((payment.duplicate_payment_refs||[]).length) detected.push('duplicate reference found');
-    } else missing.push('reference — enter the exact 13 digits manually; no reference guessed');
+    } else missing.push('reference — enter the exact reference printed on the receipt; no reference guessed');
     if (paymentDate) {
       payment.payment_date = paymentDate;
       detected.push('date ' + paymentDate);
