@@ -84,6 +84,26 @@
       }catch(e){TF.fail(e,'Dispatch connection');}
       finally{button.disabled=false;}
     };
+    if(TF.can('edit_orders') || TF.isManagement()){
+      const details=document.createElement('details'), summary=document.createElement('summary'),list=document.createElement('div');
+      summary.className='btn';summary.textContent='Packed proof';details.append(summary,list);holder.append(details);
+      let loading=false,previous=null;
+      async function refresh(){
+        if(loading||document.hidden)return;loading=true;
+        try{
+          const rows=new Map();let offset=0,more;
+          do{const d=await (await request('/packed-alerts?offset='+offset)).json();
+            for(const o of d.orders)rows.set(o.id,o);offset+=50;more=d.more;
+          }while(more);
+          summary.textContent='Packed proof · '+rows.size;
+          if(previous && [...rows.keys()].some(id=>!previous.has(id)))TF.toast('New packed parcel proof — open Packed proof to review.');
+          previous=new Set(rows.keys());list.replaceChildren();
+          if(!rows.size)list.textContent='No packed orders waiting for review.';
+          for(const o of rows.values()){const item=document.createElement('p'),a=document.createElement('a');a.href='./orderpage.html?open='+encodeURIComponent(o.id);a.textContent=o.order_number+' · '+o.customer_name+' — View proof';item.append(a);list.append(item);}
+        }catch{summary.textContent='Packed proof · unavailable';}finally{loading=false;}
+      }
+      refresh();setInterval(refresh,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+    }
     if(TF.isManagement())await check();
   }).catch(()=>{});
 })();

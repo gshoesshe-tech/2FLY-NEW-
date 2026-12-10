@@ -173,6 +173,21 @@ export function createNumbersBridge({stmt, err, json, bodyJSON, hash, supaFetch}
     if (!res.ok) throw err('Could not verify access to this Numbers order.',503);
     if (!(await res.json()).length) throw err('Order not found or not accessible.',404);
   }
+  async function packedAlerts(env,s,url) {
+    await schema(env);
+    const offset=Number(url.searchParams.get('offset')||0);
+    if(!Number.isSafeInteger(offset)||offset<0)throw err('Invalid page.');
+    const {results}=await stmt(env,`SELECT json_extract(data,'$.numbers_order_id') AS oid
+      FROM records WHERE kind='shipped' AND json_extract(data,'$.numbers_order_id') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM json_each(records.data,'$.photos') p WHERE json_extract(p.value,'$.stage') IN ('original','parcel'))
+      ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET ?`,offset).all();
+    const ids=results.map(x=>x.oid).filter(idOK);
+    if(!ids.length)return json({orders:[],more:results.length===50});
+    const resp=await supaFetch(env,s.token,'/rest/v1/orders?select=id,order_number,customer_name&status=not.in.(delivered,cancelled,refunded)&id=in.('+ids.join(',')+')');
+    if(!resp.ok)throw err('Could not check Numbers order statuses.',503);
+    const rows=new Map((await resp.json()).map(o=>[o.id,o]));
+    return json({orders:ids.map(id=>rows.get(id)).filter(Boolean),more:results.length===50});
+  }
   async function proofs(env, s, url) {
     await schema(env);
     const id=url.searchParams.get('order_id');
@@ -194,5 +209,5 @@ export function createNumbersBridge({stmt, err, json, bodyJSON, hash, supaFetch}
     if (!obj) throw err('Photo is unavailable.',404);
     return new Response(obj.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
   }
-  return {schema,connect,status,search,link,prepareCreate,shipment,duplicate,proofs,photo};
+  return {schema,connect,status,search,link,prepareCreate,shipment,duplicate,packedAlerts,proofs,photo};
 }

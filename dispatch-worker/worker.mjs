@@ -431,6 +431,7 @@ export default {
     if(url.pathname==='/integrated/me'&&req.method==='GET')res=json({id:s.id,name:s.name,email:s.email,role:s.role,canPack:s.canPack,canShip:s.canShip});
     else if(url.pathname==='/integrated/bridge/status'&&req.method==='GET')res=await numbers.status(env);
     else if(url.pathname==='/integrated/bridge/connect'&&req.method==='POST')res=await numbers.connect(env,s);
+    else if(url.pathname==='/integrated/bridge/packed-alerts'&&req.method==='GET')res=await numbers.packedAlerts(env,s,url);
     else if(url.pathname==='/integrated/bridge/proofs'&&req.method==='GET')res=await numbers.proofs(env,s,url);
     else if(url.pathname==='/integrated/bridge/photo'&&req.method==='GET')res=await numbers.photo(env,s,url);
     else if(url.pathname==='/integrated/sync'&&req.method==='POST')res=await integratedSync(req,env,s,ctx);
