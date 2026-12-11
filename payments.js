@@ -1,7 +1,8 @@
 (() => {
   'use strict';
   const TF=window.TwoFly;
-  let payments=[],orderMap=new Map();
+  let payments=[],orderMap=new Map(),matches=new Map(),loadVersion=0;
+  const matchLabels={exact:'Exact match · ready for review',amount_review:'Amount mismatch',account_review:'Reference found under another account',date_review:'Payment date mismatch',duplicate_review:'Possible duplicate reference',outgoing:'Outgoing transaction · not eligible',not_found:'Transaction not found',awaiting_statement:'Awaiting updated statement',reference_review:'Check reference number',unavailable:'Statement match unavailable'};
   const selectedPayments=new Set();
 
   async function proofUrl(path){
@@ -14,9 +15,15 @@
   async function loadOrders(ids){
     const map=new Map();
     for(let i=0;i<ids.length;i+=150){
-      const result=await TF.state.supa.from('v_current_ops_orders_v1').select('id,order_number,customer_name,phone,total_due,verified_total_paid,remaining_balance,payment_status').in('id',ids.slice(i,i+150));
-      if(result.error) throw result.error;
-      (result.data||[]).forEach(row=>map.set(row.id,row));
+      const batch=ids.slice(i,i+150);
+      const [result,verified]=await Promise.all([
+        TF.state.supa.from('orders').select('id,order_number,customer_name,phone,total_due,payment_status,created_at').in('id',batch),
+        TF.state.supa.from('payments').select('order_id,amount').eq('status','verified').in('order_id',batch)
+      ]);
+      if(result.error||verified.error)throw result.error||verified.error;
+      const sums=new Map();
+      for(const p of verified.data||[])sums.set(p.order_id,(sums.get(p.order_id)||0)+TF.num(p.amount));
+      for(const row of result.data||[]){const paid=sums.get(row.id)||0;map.set(row.id,{...row,verified_total_paid:paid,remaining_balance:Math.max(0,TF.num(row.total_due)-paid)});}
     }
     return map;
   }
@@ -27,6 +34,9 @@
     const sort=TF.$('paymentSort').value;
     const rows=payments.filter(row=>{
       if(row.status!=='submitted') return false;
+      const wanted=TF.$('statementMatchFilter')?.value||'all',match=matches.get(row.payment_id)?.status||'unavailable';
+      if(wanted==='review'&&['exact','awaiting_statement'].includes(match))return false;
+      if(wanted!=='all'&&wanted!=='review'&&wanted!==match)return false;
       if(account!=='all' && String(row.cash_account_name||'')!==account) return false;
       const order=orderMap.get(row.order_id)||{};
       const text=[order.order_number,order.customer_name,order.phone,row.reference_number,row.cash_account_name].join(' ').toLowerCase();
@@ -66,7 +76,7 @@
 
   async function render(){
     const rows=filterRows();
-    TF.$('paymentResultCount').textContent=`${rows.length.toLocaleString()} payment${rows.length===1?'':'s'} waiting`;
+    TF.$('paymentResultCount').textContent=`${rows.length.toLocaleString()} payment${rows.length===1?'':'s'} waiting · ${rows.filter(r=>matches.get(r.payment_id)?.status==='exact').length} exact matches`;
     TF.$('payWaitingCount').textContent=payments.filter(p=>p.status==='submitted').length.toLocaleString();
     TF.$('payWaitingAmount').textContent=TF.money(payments.filter(p=>p.status==='submitted').reduce((s,p)=>s+TF.num(p.amount),0));
     const oldest=payments.filter(p=>p.status==='submitted').sort((a,b)=>String(a.submitted_at||'').localeCompare(String(b.submitted_at||'')))[0];
@@ -75,12 +85,13 @@
     const cards=[];
     for(const row of rows){
       const order=orderMap.get(row.order_id)||{};
-      const proof=await proofUrl(row.proof_storage_path);
+      const match=matches.get(row.payment_id)||{status:'unavailable'};
+      const exact=match.status==='exact';
       const paid=TF.num(order.verified_total_paid);
       const total=TF.num(order.total_due);
       const progress=total>0?Math.max(0,Math.min(100,Math.round((paid/total)*100))):(paid>0?100:0);
       cards.push(`<article class="payment-review-card ${selectedPayments.has(row.payment_id)?'selected':''}">
-        <label class="payment-select-box"><input type="checkbox" data-select-payment="${row.payment_id}" ${selectedPayments.has(row.payment_id)?'checked':''}><span>Select</span></label>
+        
         <div class="payment-review-head">
           <div><strong>${TF.money(row.amount)}</strong><span class="pill warn">For Verification</span></div>
           <small>${TF.formatDateTime(row.submitted_at)}</small>
@@ -102,11 +113,12 @@
           <div><span>This payment</span><strong>${TF.money(row.amount)}</strong></div>
         </div>
         ${row.notes?`<p class="payment-submission-note">${TF.esc(row.notes)}</p>`:''}
+        <div class="notice ${exact?'ok':'warn'}"><strong>${TF.esc(matchLabels[match.status]||'Needs review')}</strong>${match.transaction_at?'<p>Statement: '+TF.esc(match.transaction_at.replace('T',' '))+' · '+TF.money(match.amount)+' · ref '+TF.esc(match.reference||'')+'</p>':''}<small>${exact?'Compare with the submitted payment, then confirm individually.':'Do not reject just because a statement match is unavailable. Verify manually if needed.'}</small></div>
         <div class="payment-review-actions">
-          ${proof?`<a class="btn" target="_blank" rel="noopener" href="${TF.esc(proof)}">View Proof</a>`:'<span class="muted">Proof unavailable</span>'}
+          ${row.proof_storage_path?`<button class="btn" type="button" data-proof-id="${row.payment_id}">View Proof</button>`:'<span class="muted">Proof unavailable</span>'}
           <a class="btn" href="./orderpage.html?open=${encodeURIComponent(row.order_id)}&focus=payment">Open Order</a>
           <button class="btn danger" type="button" data-payment-review="reject" data-id="${row.payment_id}">Reject</button>
-          <button class="btn primary" type="button" data-payment-review="confirm" data-id="${row.payment_id}">Confirm Payment</button>
+          <button class="btn primary" type="button" data-payment-review="${exact?'statement_confirm':'confirm'}" data-id="${row.payment_id}">${exact?'Confirm Matched Payment':'Manual Confirm'}</button>
         </div>
       </article>`);
     }
@@ -152,27 +164,34 @@
       reason=prompt('Why is this payment being rejected?');
       if(reason===null) return;
       if(!reason.trim()){TF.toast('Rejection reason is required',true);return;}
-    }else if(!confirm('Confirm this payment is visible in the selected receiving account?')) return;
+    }else if(!confirm(decision==='statement_confirm'?'Confirm this exact statement match and apply payment to the order?':'Confirm ONLY after independently checking this payment in the actual receiving account. Continue?')) return;
 
-    TF.setLoading(button,true,decision==='confirm'?'Confirming…':'Rejecting…');
+    TF.setLoading(button,true,decision==='reject'?'Rejecting…':'Confirming…');
     try{
-      const result=await TF.state.supa.rpc('review_submitted_payment_v16',{
-        p_payment_id:id,
-        p_decision:decision,
-        p_rejection_reason:reason
-      });
+      const result=decision==='statement_confirm'?await TF.state.supa.rpc('statement_confirm_v1',{p_payment:id}):await TF.state.supa.rpc('review_submitted_payment_v16',{p_payment_id:id,p_decision:decision,p_rejection_reason:reason});
       if(result.error) throw result.error;
-      TF.toast(decision==='confirm'?'Payment verified':'Payment rejected');
+      TF.toast(decision==='reject'?'Payment rejected':'Payment verified');
       await load();
     }finally{TF.setLoading(button,false);}
   }
 
   async function load(){
-    const result=await TF.state.supa.from('v_current_payment_verification_queue_v1').select('*').eq('status','submitted').order('submitted_at',{ascending:true});
-    if(result.error) throw result.error;
-    payments=result.data||[];
+    const version=++loadVersion, rows=[];
+    for(let offset=0;;offset+=500){
+      const result=await TF.state.supa.from('v_payment_verification_queue_v16').select('payment_id,order_id,amount,payment_date,payment_method,cash_account_id,cash_account_name,reference_number,proof_storage_path,notes,status,submitted_at,can_current_user_review').eq('status','submitted').eq('can_current_user_review',true).order('submitted_at',{ascending:true}).order('payment_id',{ascending:true}).range(offset,offset+499);
+      if(result.error)throw result.error;
+      rows.push(...(result.data||[]));if((result.data||[]).length<500)break;
+    }
+    const nextMatches=new Map();
+    const matchLoad=(async()=>{for(let i=0;i<rows.length;i+=250){
+      const result=await TF.state.supa.rpc('statement_matches_v1',{p_ids:rows.slice(i,i+250).map(p=>p.payment_id)});
+      if(result.error){console.warn('Statement matching unavailable',result.error.message);break;}
+      for(const r of result.data||[])nextMatches.set(r.payment_id,r.result);
+    }})();
+    const [nextOrders]=await Promise.all([loadOrders([...new Set(rows.map(p=>p.order_id).filter(Boolean))]),matchLoad]);
+    if(version!==loadVersion)return;
+    payments=rows;matches=nextMatches;orderMap=nextOrders;
     for(const id of [...selectedPayments]) if(!payments.some(row=>row.payment_id===id&&row.status==='submitted')) selectedPayments.delete(id);
-    orderMap=await loadOrders([...new Set(payments.map(p=>p.order_id).filter(Boolean))]);
     refreshFilters();
     await render();
   }
@@ -185,11 +204,14 @@
     });
     TF.$('paymentSearch').addEventListener('input',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
     TF.$('paymentSort').addEventListener('change',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
+    TF.$('statementMatchFilter')?.addEventListener('change',()=>render().catch(e=>TF.fail(e,'Payment view failed')));
     TF.$('paymentClear').addEventListener('click',()=>{
-      TF.$('paymentAccountFilter').value='all';TF.$('paymentSearch').value='';TF.$('paymentSort').value='oldest';
+      TF.$('paymentAccountFilter').value='all';TF.$('paymentSearch').value='';TF.$('paymentSort').value='oldest';if(TF.$('statementMatchFilter'))TF.$('statementMatchFilter').value='all';
       render().catch(e=>TF.fail(e,'Payment view failed'));
     });
     TF.$('paymentVerificationList').addEventListener('click',event=>{
+      const proof=event.target.closest('[data-proof-id]');
+      if(proof){const row=payments.find(r=>r.payment_id===proof.dataset.proofId);const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;proofUrl(row?.proof_storage_path).then(url=>{if(!url){tab?.close();TF.toast('Proof unavailable',true);}else if(tab)tab.location.href=url;else window.location.href=url;}).catch(e=>{tab?.close();TF.fail(e,'Proof unavailable');});return;}
       const select=event.target.closest('[data-select-payment]');
       if(select){
         select.checked?selectedPayments.add(select.dataset.selectPayment):selectedPayments.delete(select.dataset.selectPayment);
