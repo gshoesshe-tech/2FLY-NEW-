@@ -12,3 +12,30 @@ $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('sign-i
 $('download').addEventListener('click',async()=>{$('download').disabled=true;say('Preparing and verifying APK…');try{const {data,error}=await client.storage.from(bucket).download(object);if(error)throw error;if(await hash(data)!==expected)throw Error('APK checksum mismatch. Contact the owner.');const url=URL.createObjectURL(new Blob([data],{type:'application/vnd.android.package-archive'}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);say('Download started. Open the APK from Downloads.');}catch(err){say(err.message||'Download failed.');}finally{$('download').disabled=false;}});
 $('publish').addEventListener('click',async()=>{if(role!=='owner')return;const f=$('file').files[0];if(!f){say('Choose the extracted APK first.');return;}$('publish').disabled=true;say('Verifying APK…');try{if(f.size>25000000||await hash(f)!==expected)throw Error('Not the verified V2 APK. No file was published.');const {error}=await client.storage.from(bucket).upload(object,f,{contentType:'application/vnd.android.package-archive',upsert:false});if(error)throw error;say('V2 APK published.');$('file').value='';await refresh();}catch(err){say(err.message||'Upload failed.');}finally{$('publish').disabled=false;}});
 $('logout').addEventListener('click',async()=>{await client.auth.signOut({scope:'local'});location.reload();});
+
+$('download-pos').addEventListener('click', async () => {
+  if (!role) return;
+  const button = $('download-pos'), status = $('pos-status');
+  const name = '2FLY-POS-v1.apk';
+  button.disabled = true;
+  status.textContent = 'Verifying POS download…';
+  try {
+    const { data, error } = await client.from('staff_pos_downloads')
+      .select('apk_base64').eq('filename', name).single();
+    if (error) throw error;
+    const bytes = Uint8Array.from(atob(data.apk_base64), c => c.charCodeAt(0));
+    const file = new Blob([bytes], { type: 'application/vnd.android.package-archive' });
+    if (await hash(file) !== '75243d3e4aa0801aac0969c3217a0c0abc3ef6cbee76deae3b26af71ee661c96')
+      throw Error('POS file verification failed. Contact the owner.');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    status.textContent = 'Open 2FLY-POS-v1.apk from Downloads to install.';
+  } catch (err) {
+    status.textContent = err.message || 'Please sign in again and retry.';
+  } finally { button.disabled = false; }
+});
