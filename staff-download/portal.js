@@ -16,7 +16,7 @@ $('logout').addEventListener('click',async()=>{await client.auth.signOut({scope:
 $('download-pos').addEventListener('click', async () => {
   if (!role) return;
   const button = $('download-pos'), status = $('pos-status');
-  const name = '2FLY-POS-v1.apk';
+  const name = '2FLY-POS-v1.1.apk';
   button.disabled = true;
   status.textContent = 'Verifying POS download…';
   try {
@@ -25,7 +25,7 @@ $('download-pos').addEventListener('click', async () => {
     if (error) throw error;
     const bytes = Uint8Array.from(atob(data.apk_base64), c => c.charCodeAt(0));
     const file = new Blob([bytes], { type: 'application/vnd.android.package-archive' });
-    if (await hash(file) !== '75243d3e4aa0801aac0969c3217a0c0abc3ef6cbee76deae3b26af71ee661c96')
+    if (await hash(file) !== '693adca74cc28302437ddff118cd52a9be17c4dedd5a0e3c0b1e54401a06db0e')
       throw Error('POS file verification failed. Contact the owner.');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(file);
@@ -34,7 +34,7 @@ $('download-pos').addEventListener('click', async () => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    status.textContent = 'Open 2FLY-POS-v1.apk from Downloads to install.';
+    status.textContent = 'Open 2FLY-POS-v1.1.apk from Downloads to install.';
   } catch (err) {
     status.textContent = err.message || 'Please sign in again and retry.';
   } finally { button.disabled = false; }
