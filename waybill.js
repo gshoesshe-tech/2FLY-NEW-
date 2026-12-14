@@ -13,22 +13,15 @@
     delivered: 'Delivered'
   };
 
-  function stageSince(row) {
-    if (row.status === 'needs_waybill') return row.created_at || row.order_date;
-    if (row.status === 'awaiting_pickup') return row.waybill_at || row.created_at;
-    if (row.status === 'awaiting_tracking') return row.pickup_at || row.waybill_at || row.created_at;
-    if (row.status === 'shipped') return row.shipped_at || row.pickup_at;
-    return row.delivered_at || row.shipped_at;
+  const tracked = row=>Boolean(row.tracking_number?.trim());
+  const waiting = row=>!tracked(row)&&['awaiting_pickup','awaiting_tracking'].includes(row.status);
+  const unknown = row=>tracked(row)&&!row.tracking_sent_at&&row.historical_import;
+  const unsent = row=>tracked(row)&&!row.tracking_sent_at&&!row.historical_import;
+  function waitingDays(row){
+    const start=Date.parse(row.waybill_at||row.created_at);
+    return Math.max(0,Math.floor(((Date.parse(row.shipped_at)||Date.now())-start)/86400000))||0;
   }
-
-  function waitingDays(row) {
-    return TF.daysBetween(stageSince(row));
-  }
-
-  function isOverdue(row) {
-    if (!['needs_waybill','awaiting_pickup','awaiting_tracking'].includes(row.status)) return false;
-    return waitingDays(row) >= 1;
-  }
+  const isOverdue = row=>waiting(row)&&waitingDays(row)>=2;
 
   function invoiceMissing(row) {
     return !row.historical_import && ['shipped','delivered'].includes(String(row.order_status || '')) && !row.invoice_sent_at;
@@ -43,6 +36,12 @@
 
   function queueMatches(row, queue) {
     if (queue === 'all') return true;
+    if(queue==='missing')return !tracked(row);
+    if(queue==='tracked')return tracked(row);
+    if(queue==='awaiting_tracking')return waiting(row);
+    if(queue==='unknown')return unknown(row);
+    if(queue==='unsent')return unsent(row);
+    if(queue==='sent')return Boolean(row.tracking_sent_at);
     if (queue === 'invoice_not_sent') return invoiceMissing(row);
     if (queue === 'overdue') return isOverdue(row);
     return row.status === queue;
@@ -72,15 +71,12 @@
     return new Set(rows.map((row) => row.order_id)).size;
   }
 
-  function refreshCounts() {
-    if (TF.$('shipTotal')) TF.$('shipTotal').textContent = shipments.length.toLocaleString();
-    TF.$('shipNeedsWaybill').textContent = shipments.filter(r => r.status === 'needs_waybill').length.toLocaleString();
-    TF.$('shipAwaitingPickup').textContent = shipments.filter(r => r.status === 'awaiting_pickup').length.toLocaleString();
-    TF.$('shipAwaitingTracking').textContent = shipments.filter(r => r.status === 'awaiting_tracking').length.toLocaleString();
-    TF.$('shipShipped').textContent = shipments.filter(r => r.status === 'shipped').length.toLocaleString();
-    TF.$('shipDelivered').textContent = shipments.filter(r => r.status === 'delivered').length.toLocaleString();
-    TF.$('shipOverdue').textContent = shipments.filter(isOverdue).length.toLocaleString();
-    TF.$('shipInvoiceMissing').textContent = countUniqueOrders(shipments.filter(invoiceMissing)).toLocaleString();
+  function refreshCounts(){
+    document.querySelectorAll('[data-shipment-queue]').forEach(card=>{
+      const queue=card.dataset.shipmentQueue;
+      card.querySelector('strong').textContent=shipments.filter(r=>queueMatches(r,queue)).length.toLocaleString();
+      card.setAttribute('aria-pressed',String(queue===TF.$('shipmentQueue').value));
+    });
   }
 
   function queuePill(row) {
@@ -88,19 +84,50 @@
     return `<span class="pill ${cls}">${TF.esc(queueLabels[row.status] || row.status)}</span>`;
   }
 
-  function trackingCell(row) {
-    if (row.status === 'awaiting_tracking') {
-      return `<input class="shipment-inline-tracking" data-tracking-input="${row.id}" placeholder="Actual J&T tracking" value="${TF.esc(row.tracking_number || '')}">`;
+  function shipmentActionButton(row){
+    const button=(key,label,primary=false)=>`<button class="btn small ${primary?'primary':''}" data-shipment-next="${key}" data-id="${row.id}">${label}</button>`;
+    const state=row.tracking_sent_at?'Sent · '+TF.formatDateTime(row.tracking_sent_at):unknown(row)?'Sent status unknown':tracked(row)?'Tracking not sent':'No tracking yet';
+    let actions='';
+    if(tracked(row)){
+      actions='<strong>'+TF.esc(row.tracking_number)+'</strong>'+button('copy','Copy Tracking')+button('edit','Edit');
+      if(!row.tracking_sent_at)actions+=button('sent','Mark as Sent',true);
+    }else if(waiting(row)){
+      actions=`<input data-tracking-input="${row.id}" placeholder="Actual J&T tracking" aria-label="Tracking number">`+button('save','Save Tracking',true);
+    }else if(row.status==='needs_waybill'){
+      actions=`<a class="btn small" href="./orderpage.html?scope=new&filter=needs_waybill&open=${encodeURIComponent(row.order_id)}">Open Order</a>`;
     }
-    return `<strong>${TF.esc(row.tracking_number || '—')}</strong>`;
+    return `<div class="monitor-actions"><small>${TF.esc(state)}</small>${actions}
+      ${button('remark',row.tracking_remark?'Edit Remarks':'Add Remarks')}
+      <button class="btn small" data-open-shipment="${row.id}">Details</button>
+      ${row.tracking_remark?'<small>'+TF.esc(row.tracking_remark)+'</small>':''}</div>`;
   }
 
-  function shipmentActionButton(row) {
-    if (invoiceMissing(row)) return `<button class="shipment-next-btn invoice" data-shipment-next="invoice" data-id="${row.id}">▤ Mark Invoice Sent</button>`;
-    if (row.status==='needs_waybill') return `<button class="shipment-next-btn" data-shipment-next="waybill" data-id="${row.id}">▣ Waybill Created</button>`;
-    if (row.status==='awaiting_pickup') return `<button class="shipment-next-btn pickup" data-shipment-next="pickup" data-id="${row.id}">▱ Confirm Pickup</button>`;
-    if (row.status==='awaiting_tracking') return `<div class="shipment-tracking-action"><input data-tracking-input="${row.id}" placeholder="Enter actual J&T tracking" value="${TF.esc(row.tracking_number||'')}"><button class="shipment-next-btn" data-shipment-next="ship" data-id="${row.id}">↗ Save Tracking</button></div>`;
-    return `<button class="shipment-detail-btn" data-open-shipment="${row.id}">View Details</button>`;
+  async function customerAction(row,action,next){
+    if(action==='copy')return TF.copyText(row.tracking_number,'Tracking copied');
+    let value=null;
+    if(action==='sent'&&!confirm('Already sent '+row.tracking_number+' to '+row.customer_name+'? This only records the update.'))return;
+    if(action==='remark'){
+      value=prompt('Staff remarks',row.tracking_remark||'');
+      if(value===null)return;
+    }
+    if(action==='edit'){
+      value=prompt('Correct tracking number. Send the corrected number to the customer again.',row.tracking_number)?.trim();
+      if(!value||value===row.tracking_number)return;
+    }
+    if(action==='save'){
+      value=next.closest('[data-shipment-row]').querySelector('[data-tracking-input]').value.trim();
+      if(!value)throw new Error('Enter the tracking number first');
+      action=row.status==='awaiting_pickup'?'pickup_ship':'ship';
+      if(action==='pickup_ship'&&!confirm('Confirm J&T physically picked up this parcel and save '+value+'?'))return;
+    }
+    const result=await TF.state.supa.rpc('tracking_action_v1',{p_id:row.id,p_expected:row.tracking_number,p_action:action,p_value:value});
+    if(result.error)throw result.error;
+    TF.toast(action==='sent'?'Customer update recorded':'Saved');
+    await load();
+  }
+
+  function dates(row){
+    return `Order · ${TF.formatDate(row.order_date)}<small>Waybill · ${row.waybill_at?TF.formatDate(row.waybill_at):'—'}</small><small>${waiting(row)?waitingDays(row)+'d waiting':''}</small>`;
   }
 
   function sectionRows(rows,label,tone,subtitle) {
@@ -116,14 +143,14 @@
           <div class="mobile-shipment-customer"><strong>${TF.esc(row.customer_name||'—')}</strong><small>${TF.esc(row.phone||'')} · ${TF.num(row.total_quantity).toLocaleString()} pcs</small></div>
           <div class="mobile-shipment-meta">
             <div><span>J&T Order #</span><strong>${TF.esc(row.jt_order_number||'Not yet')}</strong></div>
-            <div><span>Waiting</span><strong>${waitingDays(row)}d</strong></div>
+            <div>${dates(row)}</div>
           </div>
           <div class="mobile-shipment-next">${shipmentActionButton(row)}</div>
           <button class="mobile-open-details" type="button" data-open-shipment="${row.id}">View shipment details</button>
         </article>`).join('')}
       </div>
       <div class="shipment-stage-table-wrap"><table class="shipment-stage-table">
-        <thead><tr><th></th><th>Shipment ID</th><th>Parcel</th><th>Customer</th><th>Order No.</th><th>Items</th><th>J&T Status</th><th>Created</th><th>Next Step</th></tr></thead>
+        <thead><tr><th></th><th>Shipment ID</th><th>Parcel</th><th>Customer</th><th>Order No.</th><th>Items</th><th>J&T Status</th><th>Dates</th><th>Customer update</th></tr></thead>
         <tbody>${rows.map(row=>`<tr data-shipment-row="${row.id}" class="${isOverdue(row)?'is-overdue':''}">
           <td><input type="checkbox" data-select-shipment="${row.id}" ${selected.has(row.id)?'checked':''}></td>
           <td><strong>${TF.esc(row.shipment_id)}</strong></td>
@@ -132,7 +159,7 @@
           <td><a href="./orderpage.html?open=${encodeURIComponent(row.order_id)}">${TF.esc(row.order_number)}</a></td>
           <td><strong>${TF.num(row.total_quantity).toLocaleString()} pcs</strong></td>
           <td>${queuePill(row)}</td>
-          <td><strong>${TF.formatDate(row.created_at)}</strong><small>${TF.formatDateTime(row.created_at).split('·').pop()||''}</small></td>
+          <td>${dates(row)}</td>
           <td>${shipmentActionButton(row)}</td>
         </tr>`).join('')}</tbody>
       </table></div>
@@ -142,20 +169,14 @@
   function renderTable() {
     const rows=filteredRows();
     TF.$('shipmentResultCount').textContent=`${rows.length.toLocaleString()} parcel${rows.length===1?'':'s'} in this view`;
-    const needs=rows.filter(r=>r.status==='needs_waybill');
-    const pickup=rows.filter(r=>r.status==='awaiting_pickup');
-    const tracking=rows.filter(r=>r.status==='awaiting_tracking');
-    const invoices=rows.filter(invoiceMissing);
-    const shipped=rows.filter(r=>r.status==='shipped'&&!invoiceMissing(r));
-    const delivered=rows.filter(r=>r.status==='delivered'&&!invoiceMissing(r));
-
+    refreshCounts();
     TF.$('shipmentTable').innerHTML=
-      sectionRows(needs,'Needs Waybill','needs','Shipments ready for J&T waybill creation.')+
-      sectionRows(pickup,'Awaiting Pickup','pickup','Waybill created. Ready for physical J&T pickup.')+
-      sectionRows(tracking,'Awaiting Tracking','tracking','Picked up by J&T. Enter the actual tracking number to continue.')+
-      sectionRows(invoices,'Invoice Not Sent','invoice','Shipment completed but invoice confirmation is still pending.')+
-      sectionRows(shipped,'Shipped','done','Tracking saved and parcel shipped.')+
-      sectionRows(delivered,'Delivered','done','Completed J&T parcels.')+
+      sectionRows(rows.filter(isOverdue),'Needs Follow-up','needs','48 hours or more since the waybill was recorded.')+
+      sectionRows(rows.filter(r=>waiting(r)&&!isOverdue(r)),'Awaiting Tracking','tracking','Check J&T for tracking. Confirm pickup only after handoff.')+
+      sectionRows(rows.filter(unsent),'Tracking Not Sent','invoice','Copy the number, message the customer, then mark it sent.')+
+      sectionRows(rows.filter(r=>!tracked(r)&&!waiting(r)),'Without Tracking','needs','Check the order and waybill status.')+
+      sectionRows(rows.filter(unknown),'Sent Status Unknown','pickup','Imported records. Check the conversation before sending.')+
+      sectionRows(rows.filter(r=>tracked(r)&&r.tracking_sent_at),'Tracking Sent','done','Customer update recorded.')+
       (!rows.length?'<div class="empty shipment-empty">No shipments match this view.</div>':'');
 
     TF.$('shipmentPanel')?.classList.add('hidden');
@@ -211,7 +232,7 @@
     panel.innerHTML = `
       <div class="waybill-panel-head">
         <div><h3>${TF.esc(row.shipment_id)}</h3><p>${TF.esc(row.order_number)} · Parcel ${row.parcel_number} of ${parcels.length}</p></div>
-        <div>${queuePill(row)}</div>
+        <div>${queuePill(row)} <button class="btn small" id="closeParcel">Close</button></div>
       </div>
       <div class="waybill-info-grid">
         <div><span>Customer</span><strong>${TF.esc(row.customer_name || '—')}</strong></div>
@@ -254,6 +275,8 @@
       <div class="waybill-inline-actions"><a class="btn" href="./orderpage.html?open=${encodeURIComponent(row.order_id)}">Open Order</a></div>
     `;
 
+    panel.scrollIntoView({block:"nearest"});
+    TF.$("closeParcel").onclick=()=>panel.classList.add("hidden");
     TF.$('panelParcelCountBtn')?.addEventListener('click', () => updateParcelCount(row));
     TF.$('panelWaybillBtn')?.addEventListener('click', () => shipmentAction(row,'waybill',{jt:TF.$('panelJtOrder').value}));
     TF.$('panelPickupBtn')?.addEventListener('click', () => {
@@ -270,6 +293,14 @@
   }
 
   async function shipmentAction(row, action, values={}) {
+    if(action==='ship') {
+      const value=values.tracking?.trim();
+      if(!value)throw new Error('Enter tracking first');
+      const result=await TF.state.supa.rpc('tracking_action_v1',{p_id:row.id,p_action:'ship',p_value:value,p_expected:row.tracking_number});
+      if(result.error)throw result.error;
+      TF.toast('Tracking saved');
+      return load();
+    }
     const args = {
       p_order_id: row.order_id,
       p_action: action,
@@ -342,7 +373,7 @@
     const rows = selectedRows().filter(row => row.status === 'awaiting_tracking');
     const payload = rows.map(row => ({
       shipment_id:row.id,
-      tracking_number:document.querySelector(`[data-tracking-input="${row.id}"]`)?.value.trim() || ''
+      tracking_number:Array.from(document.querySelectorAll(`[data-tracking-input="${row.id}"]`)).find(i=>i.value.trim())?.value.trim() || ''
     })).filter(row => row.tracking_number);
     if (!payload.length) { TF.toast('Select Awaiting Tracking parcels and enter tracking numbers',true); return; }
     if (!confirm(`Save tracking and mark ${payload.length} parcel(s) shipped?`)) return;
@@ -367,8 +398,8 @@
   async function fetchAll() {
     const all = [];
     for (let from=0; from<100000; from+=1000) {
-      const result = await TF.state.supa.from('v_current_fulfillment_shipments_v1').select('*')
-        .order('order_date',{ascending:true}).order('parcel_number',{ascending:true}).range(from,from+999);
+      const result = await TF.state.supa.from('v_tracking_monitor_v1').select('*')
+        .order('order_date',{ascending:true}).order('parcel_number',{ascending:true}).order('id').range(from,from+999);
       if (result.error) throw result.error;
       const page = result.data || [];
       all.push(...page);
@@ -380,7 +411,6 @@
   async function load() {
     shipments = await fetchAll();
     for (const id of [...selected]) if (!shipments.some(row => row.id === id)) selected.delete(id);
-    refreshCounts();
     renderTable();
   }
 
@@ -412,21 +442,8 @@
         const row=shipments.find(item=>item.id===next.dataset.id);
         if (!row) return;
         const action=next.dataset.shipmentNext;
-        (async()=>{
-          if(action==='waybill') {
-            const jt=prompt('J&T order number (optional):',row.jt_order_number||'');
-            if(jt===null) return;
-            await shipmentAction(row,'waybill',{jt});
-          }
-          if(action==='pickup') {
-            if(confirm('Confirm this physical parcel was handed to J&T?')) await shipmentAction(row,'pickup');
-          }
-          if(action==='ship') {
-            const tracking=next.closest('[data-shipment-row]')?.querySelector('[data-tracking-input]')?.value.trim()||'';
-            await shipmentAction(row,'ship',{tracking});
-          }
-          if(action==='invoice') await markInvoice(row.order_id);
-        })().catch(e=>TF.fail(e,'Shipment update failed'));
+        next.disabled=true;
+        customerAction(row,action,next).catch(e=>TF.fail(e,'Update failed')).finally(()=>next.disabled=false);
         return;
       }
 
@@ -443,8 +460,8 @@
     TF.$('bulkTrackingBtn').addEventListener('click',()=>bulkTracking().catch(e=>TF.fail(e,'Bulk tracking failed')));
     TF.$('bulkInvoiceBtn').addEventListener('click',()=>bulkInvoice().catch(e=>TF.fail(e,'Bulk invoice failed')));
     window.addEventListener('twofly:refresh',()=>load().catch(e=>TF.fail(e,'Shipment refresh failed')));
-    setInterval(()=>{ if(!document.hidden) load().catch(e=>console.warn('Shipment auto-refresh failed',e)); },60000);
+    setInterval(()=>{ if(!document.hidden && !selected.size && TF.$('shipmentPanel').classList.contains('hidden') && !Array.from(document.querySelectorAll('[data-tracking-input]')).some(i=>i.value||i===document.activeElement)) load().catch(e=>console.warn('Shipment auto-refresh failed',e)); },60000);
   }
 
-  TF.ready.then(async()=>{bind();await load();}).catch(error=>TF.fail(error,'Shipment Management failed'));
+  TF.ready.then(async()=>{bind();await load();}).catch(error=>TF.fail(error,'Tracking Monitor failed'));
 })();

@@ -903,11 +903,21 @@
     const fulfillment = TF.$('orderFulfillmentFilter').value;
     const { start, end } = filterRange();
     const rows = orders.filter((order) => {
-      const searchMatch = !query || [order.order_number, order.customer_name, order.phone, order.facebook_profile, order.tracking_number, order.latest_payment_account_name, order.status, fulfillmentText(order)].some((value) => String(value || '').toLowerCase().includes(query));
+      const searchMatch = !query || [order.order_number, order.customer_name, order.phone, order.facebook_profile, order.tracking_number, ...(fulfillmentShipmentsByOrder.get(order.id)||[]).map(p=>p.tracking_number), order.latest_payment_account_name, order.status, fulfillmentText(order)].some((value) => String(value || '').toLowerCase().includes(query));
       if (!workflowMatches(order)) return false;
       if (!searchMatch || !dateMatch(order, start, end)) return false;
       if (fulfillment !== 'all' && order.fulfillment_method !== fulfillment) return false;
-      if (statusFilter !== 'all' && simpleStatus(order) !== statusFilter) return false;
+      if(statusFilter!=='all'){
+        const parcels=fulfillmentShipmentsByOrder.get(order.id)||[];
+        const stages={
+          unlisted:!isListedForPacking(order)&&['draft','payment_review','confirmed','ready_to_pack'].includes(order.status),
+          listed:isListedForPacking(order)&&['draft','payment_review','confirmed','ready_to_pack'].includes(order.status),
+          needs_waybill:parcels.some(p=>p.status==='needs_waybill'),
+          awaiting_tracking:parcels.some(p=>['awaiting_pickup','awaiting_tracking'].includes(p.status)),
+          tracked:Boolean(order.tracking_number)||parcels.some(p=>p.tracking_number)
+        };
+        if(!(stages[statusFilter]??(order.status===statusFilter||simpleStatus(order)===statusFilter)))return false;
+      }
       if (paymentFilter === 'verification' && TF.num(order.pending_payment_count) <= 0) return false;
       if (paymentFilter === 'unpaid' && (TF.num(order.pending_payment_count) > 0 || order.payment_status !== 'unpaid')) return false;
       if (paymentFilter === 'partial' && (TF.num(order.pending_payment_count) > 0 || order.payment_status !== 'partial')) return false;
@@ -964,7 +974,6 @@
       if (isLateInputOrder(order)) actions.push(`<button type="button" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`);
       else if (!['cancelled','refunded','delivered'].includes(order.status)) actions.push(`<button type="button" data-action="markLateInput" data-id="${order.id}">Mark Late Input</button>`);
     }
-    if (!isOldOrder(order) && TF.can('edit_orders') && ['confirmed', 'ready_to_pack'].includes(order.status) && hasFulfillment(order) && ['paid', 'overpaid'].includes(order.payment_status) && TF.num(order.shortage_quantity) <= 0) actions.push(`<a href="./packing.html">Open Packing Queue</a>`);
     if (TF.can('update_tracking') && simpleStatus(order) === 'processing') {
       if (isJnt(order) && !order.tracking_number) actions.push(`<button type="button" data-action="openTracking" data-id="${order.id}">Add J&T Tracking</button>`);
       else actions.push(`<button type="button" data-action="complete" data-id="${order.id}">Mark Delivered</button>`);
@@ -985,8 +994,10 @@
     if (isOldOrder(order)) return simpleStatusPill(order);
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
     if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
+    if(order.status==='shipped'&&isJnt(order)&&order.tracking_number)return '<span class="workflow-status ready">Tracking Available</span>';
+    if(order.status==='ready_to_ship'&&isJnt(order)&&(fulfillmentShipmentsByOrder.get(order.id)||[]).some(p=>['awaiting_pickup','awaiting_tracking'].includes(p.status)))return '<span class="workflow-status packed">Awaiting Tracking</span>';
     if (order.status === 'ready_to_ship') return '<span class="workflow-status packed">Packed</span>';
-    if (isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status) || TF.num(order.pending_payment_count)>0 || !['confirmed','ready_to_pack'].includes(order.status))) {
+    if (['draft','payment_review','confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status) || TF.num(order.pending_payment_count)>0 || !['confirmed','ready_to_pack'].includes(order.status))) {
       return '<span class="workflow-status waiting-payment">Listed · Waiting Payment</span>';
     }
     if (['confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order)) return '<span class="workflow-status ready">Ready to Pack</span>';
@@ -1002,7 +1013,7 @@
     const late = isLateInputOrder(order)
       ? `<button class="order-mini-action active-late" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`
       : `<button class="order-mini-action" data-action="markLateInput" data-id="${order.id}">△ Mark Late Input</button>`;
-    const notebook = !isOldOrder(order) && !isListedForPacking(order) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
+    const notebook = TF.can('edit_orders') && !isOldOrder(order) && !isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status)||TF.num(order.pending_payment_count)>0||!hasFulfillment(order)) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
       ? `<button class="order-mini-action notebook-action" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`
       : '';
     const hold = isHeldOrder(order)
@@ -1041,11 +1052,39 @@
       p_status_note:`Packing completed from Orders by ${TF.state.profile?.full_name||TF.state.profile?.email||'Staff'}`
     });
     if (result.error) throw result.error;
-    if (isJnt(order)) {
-      const parcel = await TF.state.supa.rpc('fulfillment_set_parcel_count_v2',{p_order_id:order.id,p_count:1});
-      if (parcel.error) throw parcel.error;
-    }
     TF.toast(`${order.order_number} marked packed`);
+    await loadOrders();
+  }
+
+  function parcelActions(order) {
+    const rows=fulfillmentShipmentsByOrder.get(order.id)||[];
+    if(!TF.can('update_tracking'))return '<small>Awaiting shipping staff</small>';
+    return rows.map(p=>{
+      const prefix=rows.length>1?'#'+p.parcel_number+' · ':'';
+      if(p.tracking_number)return '<small>'+prefix+TF.esc(p.tracking_number)+'</small>';
+      const needs=p.status==='needs_waybill';
+      return `<button class="workflow-primary" data-action="parcelStep" data-id="${order.id}" data-parcel="${p.id}">${prefix}${needs?'Create Waybill':'Add Tracking'}</button>`;
+    }).join('')||'<small>No parcel found · Refresh</small>';
+  }
+
+  async function parcelStep(order,button){
+    const p=fulfillmentShipmentsByOrder.get(order.id)?.find(r=>r.id===button.dataset.parcel);
+    if(!p||isHeldOrder(order)||!TF.can('update_tracking'))return;
+    const label=order.order_number+' · Parcel '+p.parcel_number;
+    let result;
+    if(p.status==='needs_waybill'){
+      const jt=prompt(label+' — Confirm waybill already created in J&T. Enter J&T order number (optional).');
+      if(jt===null)return;
+      result=await TF.state.supa.rpc('fulfillment_action_v2',{p_action:'waybill',p_order_id:order.id,p_shipment_row_id:p.id,p_jt_order_number:jt.trim()||null});
+    }else{
+      const tn=prompt(label+' — Actual J&T tracking number')?.trim();
+      if(!tn)return;
+      const pickup=p.status==='awaiting_pickup';
+      if(pickup&&!confirm('Confirm J&T physically picked up this parcel and save '+tn+'?'))return;
+      result=await TF.state.supa.rpc('tracking_action_v1',{p_id:p.id,p_action:pickup?'pickup_ship':'ship',p_expected:null,p_value:tn});
+    }
+    if(result.error)throw result.error;
+    TF.toast(p.status==='needs_waybill'?'Waybill recorded · Awaiting Tracking':'Tracking saved');
     await loadOrders();
   }
 
@@ -1056,6 +1095,7 @@
     }
     if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
     if (isHeldOrder(order)) return `<button class="workflow-primary hold-action" data-action="releaseHold" data-id="${order.id}">▶ Release Hold</button>`;
+    if(['confirmed','ready_to_pack','packing'].includes(order.status)&&!TF.can('edit_orders'))return '<small>Awaiting packing staff</small>';
     if (simpleStatus(order)==='delivered') return '<span class="action-state completed">Completed</span>';
     if (TF.num(order.pending_payment_count)>0) {
       if (isListedForPacking(order)) return '<span class="workflow-primary waiting-payment-action">Waiting Payment Verification</span>';
@@ -1072,9 +1112,9 @@
       return `<button class="workflow-primary" data-action="startPackingV2" data-id="${order.id}">◇ Start Packing</button>`;
     }
     if (order.status==='packing') return `<button class="workflow-primary" data-action="markPackedV2" data-id="${order.id}">✓ Mark Packed</button>`;
-    if (order.status==='ready_to_ship' && isJnt(order)) return `<a class="workflow-primary link-primary" href="./waybill.html?order=${encodeURIComponent(order.id)}">↗ Open Shipment</a>`;
+    if (order.status==='ready_to_ship' && isJnt(order)) return parcelActions(order);
     if (simpleStatus(order)==='processing') {
-      if (isJnt(order) && !order.tracking_number) return `<a class="workflow-primary link-primary" href="./waybill.html?order=${encodeURIComponent(order.id)}">↗ Open Shipment</a>`;
+      if (isJnt(order) && !order.tracking_number) return parcelActions(order);
       return `<button class="workflow-primary" data-action="complete" data-id="${order.id}">Mark Delivered</button>`;
     }
     return `<button class="btn small order-view-btn" data-action="view" data-id="${order.id}">View</button>`;
@@ -1256,7 +1296,7 @@
       related('fulfillment_order_state_v2', '*', {
         order: [{ column: 'order_id', ascending: true }]
       }),
-      related('fulfillment_shipments_v2', 'id,order_id,status,parcel_number', {
+      related('fulfillment_shipments_v2', 'id,order_id,status,parcel_number,tracking_number', {
         order: [{ column: 'parcel_number', ascending: true },{column:'id',ascending:true}]
       })
     ]);
@@ -1329,11 +1369,12 @@ Thank you for ordering!`
     const jnt = isJnt(TF.$('operationMethod').value);
     const input = TF.$('operationTracking');
     input.disabled = !jnt;
+    input.readOnly = Boolean(activeOrder && !isOldOrder(activeOrder) && jnt);
     input.placeholder = jnt ? 'Enter J&T tracking when available' : 'Not required for this method';
     if (!jnt) input.value = '';
     TF.$('operationTrackingWrap')?.classList.toggle('tracking-disabled-field', !jnt);
     const help = TF.$('operationTrackingHelp');
-    if (help) help.textContent = jnt ? 'Only J&T orders use a tracking number.' : `${fulfillmentText(TF.$('operationMethod').value)} orders do not need a tracking number.`;
+    if (help) help.textContent = input.readOnly ? 'Add tracking on the order row. Make corrections in Tracking Monitor.' : jnt ? 'Only J&T orders use a tracking number.' : `${fulfillmentText(TF.$('operationMethod').value)} orders do not need a tracking number.`;
   }
 
   async function proofButton(path) {
@@ -1788,6 +1829,10 @@ Thank you for ordering!`
         if (button.dataset.action === 'releaseHold') await setOrderHold(order,false);
         if (button.dataset.action === 'listNotebook') await listFromOrders(order);
         if (button.dataset.action === 'startPackingV2') await startPackingFromOrders(order);
+        if(button.dataset.action==='parcelStep'){
+          button.disabled=true;
+          try{await parcelStep(order,button);}finally{button.disabled=false;}
+        }
         if (button.dataset.action === 'markPackedV2') await markPackedFromOrders(order);
         if (button.dataset.action === 'markDelayed') await setOrderFlag(order,'delayed',true);
         if (button.dataset.action === 'clearDelayed') await setOrderFlag(order,'delayed',false);
@@ -1911,11 +1956,10 @@ Thank you for ordering!`
   TF.ready.then(async () => {
     fillBase();
     if(isListPage()){
-      document.querySelector('.topbar h2').textContent=newOperation?'Orders New Operation':'Orders';
-      document.title=(newOperation?'Orders New Operation':'Orders')+' | 2FLY Daily Ops';
-      document.querySelector('.page-guide').textContent=newOperation?'New orders encoded starting Dec 8, 2026. Follow the new packing and shipment workflow.':'Old orders encoded before Dec 8, 2026. Continue your original manual workflow here.';
+      document.querySelector('.topbar h2').textContent=newOperation?'Orders':'Old Orders';
+      document.title=(newOperation?'Orders':'Old Orders')+' | 2FLY Daily Ops';
+      document.querySelector('.page-guide').textContent=newOperation?'List in notebook → Start packing → Mark packed → Create waybill → Await tracking.':'Old orders encoded before Dec 8, 2026. Continue your original manual workflow here.';
       document.querySelector('.orders-workflow-kpis')?.classList.toggle('hidden',!newOperation);
-      document.querySelector('.topbar a[href="./packing.html"]')?.classList.toggle('hidden',!newOperation);
       document.querySelectorAll('[data-order-scope]').forEach(a=>a.classList.toggle('active',a.dataset.orderScope===(newOperation?'new':'old')));
     }
     if (isEntryPage()) {

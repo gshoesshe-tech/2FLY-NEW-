@@ -271,14 +271,14 @@
     TF.$('opsAvgProcessing').textContent=durationLabel(avg);
 
     const bottlenecks=[
-      ['Not Listed',notListed,'./packing.html'],
-      ['Awaiting Packing',awaitingPacking,'./packing.html'],
-      ['Being Packed',packing,'./packing.html'],
-      ['Needs Waybill',needsWaybill,'./waybill.html'],
+      ['Not Listed',notListed,'./orderpage.html?scope=new&filter=unlisted'],
+      ['Awaiting Packing',awaitingPacking,'./orderpage.html?scope=new&filter=listed'],
+      ['Being Packed',packing,'./orderpage.html?scope=new&filter=packing'],
+      ['Needs Waybill',needsWaybill,'./orderpage.html?scope=new&filter=needs_waybill'],
       ['Awaiting Pickup',awaitingPickup,'./waybill.html'],
       ['Awaiting Tracking',awaitingTracking,'./waybill.html'],
       ['Invoice Not Sent',invoiceMissing,'./waybill.html'],
-      ['Overdue Orders',overdue,'./orderpage.html']
+      ['Overdue Orders',overdue,'./orderpage.html?scope=new']
     ].sort((a,b)=>b[1]-a[1]);
     const max=Math.max(...bottlenecks.map(row=>row[1]),1);
     TF.$('fulfillmentBottlenecks').innerHTML=bottlenecks.map(([name,count,href])=>

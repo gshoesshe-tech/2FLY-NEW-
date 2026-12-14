@@ -22,10 +22,10 @@
 <div class="side-user"><span id="userEmail">—</span><strong id="userRole">—</strong><button class="btn ghost" id="logoutBtn">Log out</button></div>
 </aside>
 <section class="workspace">
-<header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-edit-orders" href="./packing.html">Packing Queue</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
+<header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-update-tracking" href="./waybill.html">Tracking Monitor</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
 <main class="page"><div class="page-guide compact-guide"><strong>Orders = records.</strong> See the current status, use the next-action button, or open the order for complete details.</div>
 
-<div class="order-workflow-tabs" aria-label="Order operation"><a class="btn order-workflow-tab" data-order-scope="old" href="./orderpage.html">Orders</a><a class="btn order-workflow-tab" data-order-scope="new" href="./orderpage.html?scope=new">Orders New Operation</a></div>
+<div class="order-workflow-tabs" aria-label="Order operation"><a class="btn order-workflow-tab" data-order-scope="new" href="./orderpage.html?scope=new">Orders</a><a class="btn order-workflow-tab" data-order-scope="old" href="./orderpage.html">Old Orders</a><a class="btn perm-edit-orders" href="./notebook.html">Notebook records</a></div>
 <div class="order-workflow-tabs">
   <button class="order-workflow-tab active" type="button" data-order-workflow="all">All Orders <span id="ordersTabAll">—</span></button>
   <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">—</span></button>
@@ -52,7 +52,7 @@
 <label>Date range<select id="orderDatePreset"><option value="all">All Dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="last7">Last 7 Days</option><option value="this_week">This Week</option><option value="this_month">This Month</option><option value="custom">Custom Range</option></select></label>
 <label class="hidden" id="orderStartWrap">Start date<input id="orderStartDate" type="date"/></label>
 <label class="hidden" id="orderEndWrap">End date<input id="orderEndDate" type="date"/></label>
-<label>Status<select id="orderFilter"><option value="all">All Statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="delivered">Delivered</option></select></label>
+<label>Status<select id="orderFilter"><option value="all">All Statuses</option><option value="unlisted">Not Listed</option><option value="listed">Listed</option><option value="packing">Packing</option><option value="ready_to_ship">Packed</option><option value="needs_waybill">Needs Waybill</option><option value="awaiting_tracking">Awaiting Tracking</option><option value="tracked">With Tracking</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="delivered">Delivered</option></select></label>
 <label>Payment<select id="orderPaymentFilter"><option value="all">All Payments</option><option value="unpaid">Unpaid</option><option value="verification">For Verification</option><option value="partial">Partially Paid</option><option value="paid">Paid</option></select></label>
 <label>Fulfillment<select id="orderFulfillmentFilter"><option value="all">All Methods</option><option value="unselected">Not Selected</option><option value="jnt">J&amp;T</option><option value="lalamove">Lalamove</option><option value="walk_in">Walk-in / Pickup</option></select></label>
 <label>Sort<select id="orderSort"><option value="newest_order">Newest Order First</option><option value="oldest_order">Oldest Order First</option><option value="oldest_payment">Oldest Payment First</option><option value="newest_payment">Newest Payment First</option><option value="oldest_status">Longest Waiting First</option></select></label>
@@ -113,7 +113,7 @@
 </form>
 </section>
 <section class="dialog-section perm-update-tracking">
-<div class="dialog-section-head"><div><h4>Update order</h4><p class="muted">Status stays simple: Pending, Processing, or Delivered. Fulfillment is shown separately.</p></div><a class="btn" href="./tracking.html">Open Updates Page</a></div>
+<div class="dialog-section-head"><div><h4>Update order</h4><p class="muted">Status stays simple: Pending, Processing, or Delivered. Fulfillment is shown separately.</p></div><a class="btn" href="./waybill.html">Tracking Monitor</a></div>
 <form class="form-grid cols-3" id="operationsForm">
 <label>Status<select id="operationStatus"><option value="pending">Pending</option><option value="processing">Processing</option><option value="delivered">Delivered</option></select></label>
 <label>Fulfillment<select id="operationMethod"><option value="unselected">Not selected</option><option value="jnt">J&amp;T</option><option value="lalamove">Lalamove</option><option value="walk_in">Walk-in / Pickup</option></select></label>
