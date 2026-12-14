@@ -219,6 +219,7 @@
       ['waybill', './waybill.html', 'Tracking Monitor', can('update_tracking') || isManagement()],
       ['shipment-followups', './shipment-followups.html', 'Shipment Follow-ups', can('update_tracking') || isManagement()],
       ['ai-waybill', './ai-waybill.html', 'AI Waybill Intake', can('update_tracking') || isManagement()],
+      ['ai-tracking', './ai-tracking.html', 'AI Tracking Intake', can('update_tracking') || isManagement()],
       ['todo', './todo.html', 'To Do', true],
       ['inventory', './inventory.html', 'Inventory', true],
       ['daily', './daily.html', 'Daily Summary', can('view_daily_summary')],
