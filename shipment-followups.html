@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shipment Follow-ups | 2FLY</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./shipment-followups.js"></script>
+</head>
+<body data-page="shipment-followups" data-required-role="team" data-required-permission="update_tracking">
+  <div id="toast" class="toast"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <div class="logo small">2F</div>
+        <div>
+          <strong>2FLY Daily Ops</strong>
+          <span>Orders • Tracking</span>
+        </div>
+      </div>
+      <nav></nav>
+      <div class="side-user">
+        <span id="userEmail">—</span>
+        <strong id="userRole">—</strong>
+        <button id="logoutBtn" class="btn ghost">Log out</button>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <header class="topbar">
+        <div>
+          <h2>Shipment Follow-ups</h2>
+          <p>Daily backtracking, missing tracking numbers and confirmed customer updates.</p>
+        </div>
+        <div class="top-actions">
+          <button id="refreshBtn" class="btn">Refresh</button>
+        </div>
+      </header>
+
+      <main class="page">
+  <section class="kpi-grid four" id="followKpis">
+    <button type="button" class="kpi clickable" data-follow-status="missing_tracking"><span>Awaiting Tracking</span><strong id="followMissing">—</strong></button>
+    <button type="button" class="kpi clickable" data-follow-status="tracking_update"><span>Tracking Update Required</span><strong id="followUnsent">—</strong></button>
+    <button type="button" class="kpi clickable" data-follow-status="overdue"><span>48h+ Follow-ups</span><strong id="followOverdue">—</strong></button>
+    <button type="button" class="kpi clickable" data-follow-status="updated"><span>Updated Today</span><strong id="followDone">—</strong></button>
+  </section>
+  <article class="card">
+    <div class="card-head"><div><h3>Shipment Follow-up Queue</h3><p>Unresolved records stay here until completed. Older cases appear first.</p></div><a class="btn" href="./waybill.html">Shipment Management</a></div>
+    <div class="card-body">
+      <div class="form-grid cols-3">
+        <label>Order scope<select id="followScope"><option value="active">Active follow-ups (old + new)</option><option value="current">New Operation</option><option value="historical">Historical delivered review</option><option value="all">All records</option></select></label>
+        <label>Follow-up status<select id="followStatus"><option value="all">All unresolved</option><option value="overdue">48 hours or older</option><option value="missing_tracking">Missing tracking</option><option value="tracking_update">Tracking update required</option><option value="awaiting_pickup">Check pickup</option><option value="needs_waybill">Needs waybill</option><option value="check_shipment">Check shipment</option><option value="check_order">Check order status</option><option value="unknown">Unknown J&T account</option><option value="updated">Customer updated</option></select></label>
+        <label>J&T booking account<select id="followAccount"><option value="all">All accounts</option></select></label>
+        <label>Search<input id="followSearch" placeholder="Customer, order, tracking or booking"></label>
+        <label>Order date from<input id="followFrom" type="date"></label>
+        <label>Order date to<input id="followTo" type="date"></label>
+      </div>
+      <div class="waybill-inline-actions"><button class="btn" id="followClear">Clear filters</button><span id="followCount" class="muted" role="status">Loading…</span></div>
+    </div>
+    <div class="table-wrap" id="followTable">Loading follow-ups…</div>
+    <div class="card-body" style="display:flex;justify-content:center;align-items:center;gap:12px"><button class="btn" id="followPrev">Previous</button><span id="followPage">—</span><button class="btn" id="followNext">Next</button></div>
+  </article>
+  <dialog id="followDialog" style="width:min(720px,95vw);max-height:88vh;overflow:auto"><div class="card-head"><h3>Shipment Follow-up</h3><button class="btn" id="followClose">Close</button></div><div class="card-body" id="followDetail"></div></dialog>
+  <article class="card" id="followAccountsCard"><div class="card-head"><div><h3>J&T Booking Accounts</h3><p>Use recognizable labels only. Never enter account passwords or access keys.</p></div></div><div class="card-body" id="followAccounts">Loading accounts…</div></article>
+  <article class="card"><div class="card-head"><div><h3>Daily Staff Activity</h3><p>Actual checks, tracking saves and customer updates recorded through this feature.</p></div><label>Date<input type="date" id="followReportDate"></label></div><div class="table-wrap" id="followReport">Loading…</div></article>
+</main>
+    </section>
+  </div>
+</body>
+</html>
