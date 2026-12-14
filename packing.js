@@ -211,14 +211,11 @@
   }
 
   async function freshOrder(id) {
-    const result = await TF.state.supa
-      .from('v_orders_split_summary_v1')
-      .select('*')
-      .eq('id', id)
-      .eq('ops_scope','current')
-      .single();
-    if (result.error) throw result.error;
-    return result.data;
+    const result=await TF.state.supa.rpc('list_orders_split_v1',{p_scope:'current',p_offset:0,p_limit:1,p_order_id:id});
+    if(result.error)throw result.error;
+    const fresh=result.data?.[0];
+    if(!fresh||fresh.ops_scope!=='current')throw Error('Order is no longer in New Operation');
+    return fresh;
   }
 
   async function refreshOne(id) {
