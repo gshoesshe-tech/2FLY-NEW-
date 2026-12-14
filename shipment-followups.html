@@ -46,14 +46,14 @@
     <button type="button" class="kpi clickable" data-follow-status="missing_tracking"><span>Awaiting Tracking</span><strong id="followMissing">—</strong></button>
     <button type="button" class="kpi clickable" data-follow-status="tracking_update"><span>Tracking Update Required</span><strong id="followUnsent">—</strong></button>
     <button type="button" class="kpi clickable" data-follow-status="overdue"><span>48h+ Follow-ups</span><strong id="followOverdue">—</strong></button>
-    <button type="button" class="kpi clickable" data-follow-status="updated"><span>Updated Today</span><strong id="followDone">—</strong></button>
+    <button type="button" class="kpi clickable" data-follow-status="updated_today"><span>Updated Today</span><strong id="followDone">—</strong></button>
   </section>
   <article class="card">
     <div class="card-head"><div><h3>Shipment Follow-up Queue</h3><p>Unresolved records stay here until completed. Older cases appear first.</p></div><a class="btn" href="./waybill.html">Shipment Management</a></div>
     <div class="card-body">
       <div class="form-grid cols-3">
         <label>Order scope<select id="followScope"><option value="active">Active follow-ups (old + new)</option><option value="current">New Operation</option><option value="historical">Historical delivered review</option><option value="all">All records</option></select></label>
-        <label>Follow-up status<select id="followStatus"><option value="all">All unresolved</option><option value="overdue">48 hours or older</option><option value="missing_tracking">Missing tracking</option><option value="tracking_update">Tracking update required</option><option value="awaiting_pickup">Check pickup</option><option value="needs_waybill">Needs waybill</option><option value="check_shipment">Check shipment</option><option value="check_order">Check order status</option><option value="unknown">Unknown J&T account</option><option value="updated">Customer updated</option></select></label>
+        <label>Follow-up status<select id="followStatus"><option value="all">All unresolved</option><option value="overdue">48 hours or older</option><option value="missing_tracking">Missing tracking</option><option value="tracking_update">Tracking update required</option><option value="awaiting_pickup">Check pickup</option><option value="needs_waybill">Needs waybill</option><option value="check_shipment">Check shipment</option><option value="check_order">Check order status</option><option value="unknown">Unknown J&T account</option><option value="updated">Customer updated</option><option value="updated_today">Updated today</option></select></label>
         <label>J&T booking account<select id="followAccount"><option value="all">All accounts</option></select></label>
         <label>Search<input id="followSearch" placeholder="Customer, order, tracking or booking"></label>
         <label>Order date from<input id="followFrom" type="date"></label>
