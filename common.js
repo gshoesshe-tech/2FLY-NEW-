@@ -221,6 +221,7 @@
       ['notebook', './notebook.html', 'Notebook Records', can('edit_orders') || can('update_tracking') || isManagement()],
       ['todo', './todo.html', 'To Do', true],
       ['tracking', './tracking.html', 'Tracking & Updates', can('update_tracking') || isManagement()],
+      ['shipment-followups', './shipment-followups.html', 'Shipment Follow-ups', can('update_tracking') || isManagement()],
       ['inventory', './inventory.html', 'Inventory', true],
       ['daily', './daily.html', 'Daily Summary', can('view_daily_summary')],
       ['settings', './settings.html', 'Settings', isOwner()],
