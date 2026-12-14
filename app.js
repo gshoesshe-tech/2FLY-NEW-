@@ -7,6 +7,8 @@
   const isListPage = () => has('ordersTable');
   const newOperation = new URLSearchParams(location.search).get('scope')==='new';
   const orderListUrl = newOperation ? './orderpage.html?scope=new' : './orderpage.html';
+  const closed = order => ['cancelled','refunded'].includes(order?.status);
+  const closedLabel = order => order.status==='refunded'?'Refunded':'Cancelled';
   const isOldOrder = order => order?.ops_scope==='legacy';
   let ordersLoaded=false;
   let orderLoadVersion=0;
@@ -66,12 +68,14 @@
   }
 
   function simpleStatusFromRaw(status) {
+    if(closed({status}))return status;
     if (status === 'delivered') return 'delivered';
     if (['packing', 'ready_to_ship', 'shipped'].includes(status)) return 'processing';
     return 'pending';
   }
 
   function simpleStatusLabel(value) {
+    if(closed({status:value}))return closedLabel({status:value});
     return value === 'delivered' ? 'Delivered' : value === 'processing' ? 'Processing' : 'Pending';
   }
 
@@ -651,6 +655,7 @@
   }
 
   async function startEdit(order) {
+    if(closed(order))throw new Error('Closed orders are read-only.');
     if (!TF.can('edit_orders')) throw new Error('You do not have permission to edit orders.');
     if (!isEntryPage()) {
       window.location.href = `./new-order.html?edit=${encodeURIComponent(order.id)}`;
@@ -747,6 +752,7 @@
   }
 
   function fulfillmentState(order) {
+    if(closed(order))return null;
     return fulfillmentStateByOrder.get(order.id) || null;
   }
 
@@ -778,6 +784,7 @@
   }
 
   function workflowBadges(order) {
+    if(closed(order))return '';
     const badges=[];
     if (isHeldOrder(order)) badges.push('<span class="order-ops-badge hold">NEEDS ATTENTION</span>');
     if (isPartiallyShippedOrder(order)) badges.push('<span class="order-ops-badge late">PARTIALLY SHIPPED</span>');
@@ -789,7 +796,7 @@
   function refreshWorkflowTabs() {
     if (!has('ordersTabAll')) return;
     const counts={
-      all:orders.length,
+      all:orders.filter(o=>!closed(o)).length,
       delayed:orders.filter(isDelayedOrder).length,
       late:orders.filter(isLateInputOrder).length,
       hold:orders.filter(isHeldOrder).length
@@ -904,7 +911,12 @@
     const { start, end } = filterRange();
     const rows = orders.filter((order) => {
       const searchMatch = !query || [order.order_number, order.customer_name, order.phone, order.facebook_profile, order.tracking_number, ...(fulfillmentShipmentsByOrder.get(order.id)||[]).map(p=>p.tracking_number), order.latest_payment_account_name, order.status, fulfillmentText(order)].some((value) => String(value || '').toLowerCase().includes(query));
-      if (!workflowMatches(order)) return false;
+      if(closed(order)){
+        return orderWorkflowTab==='all' && paymentFilter==='all' &&
+          (statusFilter==='closed'||(statusFilter==='all'&&Boolean(query))) &&
+          searchMatch && dateMatch(order,start,end) && (fulfillment==='all'||fulfillment===order.fulfillment_method);
+      }
+      if(statusFilter==='closed'||!workflowMatches(order))return false;
       if (!searchMatch || !dateMatch(order, start, end)) return false;
       if (fulfillment !== 'all' && order.fulfillment_method !== fulfillment) return false;
       if(statusFilter!=='all'){
@@ -928,6 +940,7 @@
   }
 
   function orderAge(order) {
+    if(closed(order))return 'Record only';
     let base = order.order_date;
     let label = 'Ordered';
     if (['confirmed', 'ready_to_pack', 'packing', 'waiting_stock', 'ready_to_ship'].includes(order.status) && order.latest_payment_date) { base = order.latest_payment_date; label = 'Paid'; }
@@ -991,6 +1004,7 @@
   }
 
   function workflowStatusPill(order) {
+    if(closed(order))return TF.statusPill(order.status);
     if (isOldOrder(order)) return simpleStatusPill(order);
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
     if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
@@ -1089,6 +1103,7 @@
   }
 
   function primaryOrderAction(order) {
+    if(closed(order))return '<span class="action-state cancelled">Record only</span>';
     if (isOldOrder(order)) {
       if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
       return `<button class="workflow-primary" data-action="view" data-id="${order.id}">${TF.can('update_tracking')?'Update Status':'View Order'}</button>`;
@@ -1136,7 +1151,7 @@
 
   function mobileOrderCard(order) {
     const paid=['paid','overpaid'].includes(order.payment_status);
-    const paymentLabel=TF.num(order.pending_payment_count)>0
+    const paymentLabel=closed(order)?'':TF.num(order.pending_payment_count)>0
       ? '<span class="mobile-chip payment-review">For Verification</span>'
       : `<span class="mobile-chip ${paid?'paid':order.payment_status==='partial'?'partial':'unpaid'}">${TF.esc(TF.statusLabel(order.payment_status))}</span>`;
 
@@ -1188,8 +1203,8 @@
     const pageCount=Math.max(1,Math.ceil(matches.length/orderPageSize));
     orderPage=Math.min(orderPage,pageCount-1);
     const rows=matches.slice(orderPage*orderPageSize,(orderPage+1)*orderPageSize);
-    visibleOrders=rows;
-    [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id)) selectedOrderIds.delete(id); });
+    visibleOrders=rows.filter(o=>!closed(o));
+    [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id && !closed(order))) selectedOrderIds.delete(id); });
     TF.$('orderResultCount').textContent = `${matches.length.toLocaleString()} order${matches.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
     TF.$('ordersTable').innerHTML = `
@@ -1201,24 +1216,24 @@
           <col class="col-select"><col class="col-order"><col class="col-customer"><col class="col-fulfillment"><col class="col-status"><col class="col-payment"><col class="col-items"><col class="col-total"><col class="col-tracking"><col class="col-date"><col class="col-actions">
         </colgroup>
         <thead><tr>
-          <th><input id="selectAllOrders" type="checkbox" aria-label="Select all visible orders" ${rows.length && rows.every((row) => selectedOrderIds.has(row.id)) ? 'checked' : ''}></th>
+          <th><input id="selectAllOrders" ${visibleOrders.length?"":"disabled"} type="checkbox" aria-label="Select all visible orders" ${visibleOrders.length && visibleOrders.every((row) => selectedOrderIds.has(row.id)) ? 'checked' : ''}></th>
           <th>Order</th><th>Customer</th><th>Fulfillment</th><th>Status</th><th>Payment</th><th>Items</th><th>Total</th><th>Tracking</th><th>Date</th><th>Action</th>
         </tr></thead>
         <tbody>${rows.map((order) => {
-          const alert = order.paid_not_shipped_alert || needsTracking(order);
+          const alert = !closed(order)&&(order.paid_not_shipped_alert || needsTracking(order));
           const paid = ['paid', 'overpaid'].includes(order.payment_status);
           return `<tr data-open-row="${order.id}" class="clean-order-row ${alert ? 'attention-row' : ''} ${['cancelled', 'refunded'].includes(order.status) ? 'cancelled-order-row' : ''}">
-            <td data-label="Select"><input type="checkbox" data-select-order="${order.id}" ${selectedOrderIds.has(order.id) ? 'checked' : ''}></td>
+            <td data-label="Select"><input type="checkbox" data-select-order="${order.id}" ${closed(order)?"disabled":""} ${selectedOrderIds.has(order.id) ? 'checked' : ''}></td>
             <td data-label="Order"><strong class="order-number-text">${TF.esc(order.order_number)}</strong><small>${TF.formatDate(order.order_date)}</small>${workflowBadges(order)}${secondaryWorkflowActions(order)}${['cancelled', 'refunded'].includes(order.status) ? '<span class="cancelled-mini">Cancelled</span>' : ''}</td>
             <td data-label="Customer"><strong class="customer-name-text">${TF.esc(order.customer_name)}</strong><div class="customer-subline"><span>${TF.esc(order.phone || 'No phone')}</span>${order.facebook_profile ? `<a class="facebook-mini-link" href="${TF.esc(facebookUrl(order.facebook_profile))}" target="_blank" rel="noopener noreferrer" title="Open Facebook profile">f</a>` : ''}</div></td>
             <td data-label="Fulfillment">${fulfillmentBadge(order)}</td>
             <td data-label="Status">${workflowStatusPill(order)}</td>
-            <td data-label="Payment">${TF.num(order.pending_payment_count) > 0
+            <td data-label="Payment">${closed(order)?"Archived":TF.num(order.pending_payment_count) > 0
               ? `<span class="payment-state is-submitted">For Verification</span><small>${TF.esc(order.latest_submission_account_name || 'Submitted account')}</small>`
               : `<span class="payment-state ${paid ? 'is-paid' : order.payment_status === 'partial' ? 'is-partial' : 'is-unpaid'}">${TF.esc(TF.statusLabel(order.payment_status))}</span><small>${TF.esc(order.latest_payment_account_name || 'No account')}</small>`}</td>
             <td data-label="Items"><strong>${TF.num(order.total_quantity).toLocaleString()} ${TF.num(order.total_quantity) === 1 ? 'pc' : 'pcs'}</strong><small title="${TF.esc(categorySummary(order))}">${TF.esc(categorySummary(order))}</small></td>
             <td data-label="Total"><strong>${TF.money(order.total_due)}</strong><small>${paid ? `${TF.money(order.verified_total_paid)} paid` : `${TF.money(order.verified_total_paid)} received`}</small></td>
-            <td data-label="Tracking">${isJnt(order) ? (order.tracking_number ? `<code class="tracking-code">${TF.esc(order.tracking_number)}</code>` : `<span class="tracking-empty">No tracking yet</span>`) : `<span class="tracking-not-required">Not required</span>`}</td>
+            <td data-label="Tracking">${closed(order)?"—":isJnt(order) ? (order.tracking_number ? `<code class="tracking-code">${TF.esc(order.tracking_number)}</code>` : `<span class="tracking-empty">No tracking yet</span>`) : `<span class="tracking-not-required">Not required</span>`}</td>
             <td data-label="Date"><strong>${TF.formatDate(order.order_date)}</strong><small>${TF.esc(orderAge(order))}</small></td>
             <td data-label="Action">${orderActions(order)}</td>
           </tr>`;
@@ -1386,11 +1401,11 @@ Thank you for ordering!`
 
   async function renderPaymentSubmissions(payments) {
     const pending = payments.filter((payment) => payment.status === 'submitted');
-    TF.$('pendingPaymentCount').textContent = `${pending.length} waiting`;
+    TF.$('pendingPaymentCount').textContent = closed(activeOrder)?'Record only':`${pending.length} waiting`;
     const cards = [];
     for (const payment of payments) {
       const proof = await proofButton(payment.proof_storage_path);
-      const reviewActions = payment.status === 'submitted' && payment.can_current_user_review
+      const reviewActions = !closed(activeOrder) && payment.status === 'submitted' && payment.can_current_user_review
         ? `<button class="btn primary small" data-review-payment="confirm" data-payment-id="${payment.payment_id}">Confirm</button><button class="btn danger small" data-review-payment="reject" data-payment-id="${payment.payment_id}">Reject</button>`
         : '';
       cards.push(`<article class="payment-submission-card ${TF.esc(payment.status)}">
@@ -1514,7 +1529,7 @@ Thank you for ordering!`
     activeOrder = order;
     activeItems = summarizeStoredItems(itemsResult.data || []);
     TF.$('detailTitle').textContent = `${order.order_number} — ${order.customer_name}`;
-    TF.$('detailStatus').innerHTML = `${simpleStatusPill(order)} ${TF.num(order.pending_payment_count) > 0 ? TF.statusPill('submitted') : TF.statusPill(order.payment_status)}`;
+    TF.$('detailStatus').innerHTML = closed(order)?workflowStatusPill(order)+' · Read-only record':`${simpleStatusPill(order)} ${TF.num(order.pending_payment_count) > 0 ? TF.statusPill('submitted') : TF.statusPill(order.payment_status)}`;
     TF.$('detailCustomer').textContent = order.customer_name || '—';
     TF.$('detailPhone').textContent = order.phone || '—';
     TF.$('detailFacebook').innerHTML = order.facebook_profile ? `${TF.esc(order.facebook_profile)}<br>${facebookLink(order.facebook_profile, 'Open Facebook / Messenger')}` : '—';
@@ -1546,6 +1561,9 @@ Thank you for ordering!`
     TF.$('detailRaw').textContent = order.raw_order_form || 'No original form saved.';
     TF.$('editOrderBtn').classList.toggle('hidden', !TF.can('edit_orders') || ['packing', 'ready_to_ship', 'shipped', 'delivered', 'cancelled', 'refunded'].includes(order.status));
     TF.$('cancelOrderBtn').classList.toggle('hidden', !TF.isManagement() || ['cancelled', 'refunded', 'delivered'].includes(order.status));
+    for(const id of ['operationsForm','customerUpdatePreview']){
+      TF.$(id).closest('section').classList.toggle('record-hidden',closed(order));
+    }
     TF.$('orderDialog').showModal();
     window.NumbersDispatch?.show(order.id);
     if (focusPayment) {
@@ -1856,7 +1874,8 @@ Thank you for ordering!`
     if (!confirm(`Cancel ${activeOrder.order_number}? Reserved or committed stock will be released or returned.`)) return;
     const result = await TF.state.supa.rpc('cancel_order', { p_order_id: activeOrder.id, p_reason: reason });
     if (result.error) throw result.error;
-    TF.toast('Order cancelled');
+    try{localStorage.setItem('2fly.orderClosed',Date.now().toString());}catch{}
+    TF.toast('Order cancelled · saved as a record');
     TF.$('orderDialog').close();
     await loadOrders();
   }
@@ -1876,7 +1895,7 @@ Thank you for ordering!`
 
   async function applyBulkAction() {
     const action = TF.$('bulkOrderAction').value;
-    const selected = orders.filter((order) => selectedOrderIds.has(order.id));
+    const selected = orders.filter((order) => !closed(order) && selectedOrderIds.has(order.id));
     if (!action) return TF.toast('Choose a bulk action first', true);
     if (!selected.length) return TF.toast('Select at least one order', true);
     const label = { processing: 'start processing', delivered: 'mark delivered', set_courier: 'set fulfillment' }[action];
@@ -1992,6 +2011,12 @@ Thank you for ordering!`
       applyQueryFilter();
       let searchTimer;
       TF.$('orderSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(renderOrders,120);});
+      TF.$('orderFilter').addEventListener('change',()=>{
+        if(TF.$('orderFilter').value==='closed'){
+          orderWorkflowTab='all';
+          TF.$('orderPaymentFilter').value='all';
+        }
+      });
       ['orderDateBasis', 'orderFilter', 'orderPaymentFilter', 'orderFulfillmentFilter', 'orderSort', 'orderStartDate', 'orderEndDate'].forEach((id) => TF.$(id).addEventListener('change', renderOrders));
       TF.$('orderDatePreset').addEventListener('change', () => { updateOrderDateControls(); renderOrders(); });
       TF.$('clearOrderFilters').addEventListener('click', clearOrderFilters);

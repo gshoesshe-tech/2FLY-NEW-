@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const TF=window.TwoFly;
+  let loadVersion=0,renderVersion=0;
   let payments=[],orderMap=new Map();
   const selectedPayments=new Set();
 
@@ -65,6 +66,7 @@
   }
 
   async function render(){
+    const version=++renderVersion;
     const rows=filterRows();
     TF.$('paymentResultCount').textContent=`${rows.length.toLocaleString()} payment${rows.length===1?'':'s'} waiting`;
     TF.$('payWaitingCount').textContent=payments.filter(p=>p.status==='submitted').length.toLocaleString();
@@ -76,6 +78,7 @@
     for(const row of rows){
       const order=orderMap.get(row.order_id)||{};
       const proof=await proofUrl(row.proof_storage_path);
+      if(version!==renderVersion)return;
       const paid=TF.num(order.verified_total_paid);
       const total=TF.num(order.total_due);
       const progress=total>0?Math.max(0,Math.min(100,Math.round((paid/total)*100))):(paid>0?100:0);
@@ -168,11 +171,16 @@
   }
 
   async function load(){
+    const version=++loadVersion;
     const result=await TF.state.supa.from('v_current_payment_verification_queue_v1').select('*').eq('status','submitted').order('submitted_at',{ascending:true});
     if(result.error) throw result.error;
-    payments=result.data||[];
+    const queue=(result.data||[]).filter(row=>!['cancelled','refunded'].includes(row.order_status));
+    const nextMap=await loadOrders([...new Set(queue.map(p=>p.order_id).filter(Boolean))]);
+    if(version!==loadVersion)return;
+    orderMap=nextMap;
+    payments=queue.filter(row=>orderMap.has(row.order_id));
     for(const id of [...selectedPayments]) if(!payments.some(row=>row.payment_id===id&&row.status==='submitted')) selectedPayments.delete(id);
-    orderMap=await loadOrders([...new Set(payments.map(p=>p.order_id).filter(Boolean))]);
+
     refreshFilters();
     await render();
   }
@@ -219,6 +227,9 @@
       render().catch(e=>TF.fail(e,'Payment view failed'));
     });
     TF.$('confirmSelectedPayments')?.addEventListener('click',()=>confirmSelected().catch(e=>TF.fail(e,'Bulk payment confirmation failed')));
+    window.addEventListener('storage',event=>{
+      if(event.key==='2fly.orderClosed')load().catch(e=>TF.fail(e,'Payment refresh failed'));
+    });
     window.addEventListener('twofly:refresh',()=>load().catch(e=>TF.fail(e,'Payment refresh failed')));
     setInterval(()=>{if(!document.hidden)load().catch(e=>console.warn('Payment auto-refresh failed',e));},45000);
   }

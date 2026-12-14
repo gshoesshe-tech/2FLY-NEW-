@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const TF = window.TwoFly;
+  const isClosedReceipt = p=>['cancelled','refunded'].includes(p.orders?.status);
   const S = { orders: [], payments: [], allocations: [], attention: [], entered: [], shipped: [], delivered: [] };
 
   function dayBounds(date) {
@@ -36,6 +37,7 @@
     S.allocations.forEach((allocation) => { totals[allocation.allocation_type] = (totals[allocation.allocation_type] || 0) + TF.num(allocation.amount); });
     TF.$('paymentBreakdown').innerHTML = [
       ['Product payments', totals.product],
+      ['Cancelled / refunded receipts (history)',sum(S.payments.filter(isClosedReceipt),'amount')],
       ['Shipping collected', totals.jnt_shipping],
       ['Unapplied / overpayment', totals.unapplied],
       ['Refund allocation', totals.refund]
@@ -81,6 +83,7 @@
       `Orders entered: ${S.entered.length}`,
       `Payments confirmed: ${S.payments.length}`,
       `Total received: ${TF.money(sum(S.payments, 'amount'))}`,
+      `Cancelled / refunded receipts (history): ${TF.money(sum(S.payments.filter(isClosedReceipt),'amount'))}`,
       `Product payments: ${TF.money(allocations.product)}`,
       `Shipping collected: ${TF.money(allocations.shipping)}`,
       `Pieces in paid orders: ${paidPieces()}`,
@@ -121,18 +124,18 @@
     try {
       const [ordersResult, paymentsResult, attentionResult] = await Promise.all([
         TF.state.supa.from('v_daily_ops_orders_v14').select('*').order('order_date', { ascending: false }).order('created_at', { ascending: false }).limit(5000),
-        TF.state.supa.from('payments').select('id,order_id,payment_date,amount,payment_method,cash_account_id,status,reference_number,cash_accounts(name)').eq('status', 'verified').eq('payment_date', date).order('created_at'),
+        TF.state.supa.from('payments').select('id,order_id,payment_date,amount,payment_method,cash_account_id,status,reference_number,cash_accounts(name),orders(status,order_number,customer_name)').eq('status', 'verified').eq('payment_date', date).order('created_at'),
         TF.state.supa.from('v_daily_ops_orders_v14').select('*').not('status', 'in', '(delivered,cancelled,refunded)').order('last_activity_at', { ascending: false }).limit(3000)
       ]);
       if (ordersResult.error || paymentsResult.error || attentionResult.error) throw ordersResult.error || paymentsResult.error || attentionResult.error;
-      S.orders = ordersResult.data || [];
+      S.orders = (ordersResult.data || []).filter(o=>!['cancelled','refunded'].includes(o.status));
       S.payments = paymentsResult.data || [];
       S.attention = attentionResult.data || [];
       S.entered = S.orders.filter((order) => order.order_date === date);
       S.shipped = S.orders.filter((order) => order.shipped_at && new Date(order.shipped_at) >= new Date(bounds.start) && new Date(order.shipped_at) <= new Date(bounds.end));
       S.delivered = S.orders.filter((order) => order.delivered_at && new Date(order.delivered_at) >= new Date(bounds.start) && new Date(order.delivered_at) <= new Date(bounds.end));
 
-      const ids = S.payments.map((payment) => payment.id);
+      const ids = S.payments.filter(p=>!isClosedReceipt(p)).map((payment) => payment.id);
       if (ids.length) {
         const allocationResult = await TF.state.supa.from('payment_allocations').select('payment_id,allocation_type,amount').in('payment_id', ids);
         if (allocationResult.error) throw allocationResult.error;
@@ -152,8 +155,8 @@
   function exportCsv() {
     const rows = [['Type', 'Date', 'Order', 'Customer', 'Account', 'Amount', 'Status', 'Tracking']];
     S.payments.forEach((payment) => {
-      const order = S.orders.find((item) => item.id === payment.order_id);
-      rows.push(['Payment', payment.payment_date, order?.order_number || '', order?.customer_name || '', paymentAccountName(payment), payment.amount, payment.status, order?.tracking_number || '']);
+      const order = S.orders.find((item) => item.id === payment.order_id)||payment.orders;
+      rows.push([isClosedReceipt(payment)?'Closed order receipt':'Payment', payment.payment_date, order?.order_number || '', order?.customer_name || '', paymentAccountName(payment), payment.amount, payment.status, order?.tracking_number || '']);
     });
     S.entered.forEach((order) => rows.push(['Order Entered', order.order_date, order.order_number, order.customer_name, order.latest_payment_account_name || '', order.total_due, order.status, order.tracking_number || '']));
     const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(',')).join('\r\n');

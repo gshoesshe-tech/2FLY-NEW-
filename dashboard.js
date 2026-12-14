@@ -23,7 +23,7 @@
 
   function filteredByStatus(rows) {
     const value = TF.$('dashboardStatus').value;
-    return value === 'all' ? rows : rows.filter((order) => statusGroup(order) === value);
+    return rows.filter(order=>statusGroup(order)!=='cancelled' && (value==='all'||statusGroup(order)===value));
   }
 
   function selectedRange() {
@@ -160,7 +160,7 @@
 
   function renderStatus(selection) {
     const groups = [
-      ['pending', 'Pending'], ['processing', 'Processing'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']
+      ['pending', 'Pending'], ['processing', 'Processing'], ['shipped', 'Shipped'], ['delivered', 'Delivered']
     ];
     const total = Math.max(selection.selectedOrders.length, 1);
     TF.$('statusBreakdown').innerHTML = groups.map(([key, label]) => {
@@ -329,14 +329,14 @@
   function renderDataCoverage() {
     const el = TF.$('dashboardDataCoverage');
     if (!el) return;
-    const dates = orders.map((order) => TF.isoDate(order.order_date)).filter(Boolean).sort();
+    const dates = orders.filter(o=>statusGroup(o)!=="cancelled").map((order) => TF.isoDate(order.order_date)).filter(Boolean).sort();
     if (!dates.length) {
       el.innerHTML = '<strong>Data coverage:</strong> No order dates loaded.';
       return;
     }
     const newest = dates[dates.length - 1];
     const oldest = dates[0];
-    el.innerHTML = `<strong>Data coverage:</strong> ${orders.length.toLocaleString()} orders loaded • ${TF.formatDate(oldest)} → ${TF.formatDate(newest)}. Use All Dates or a custom range to review older months.`;
+    el.innerHTML = `<strong>Data coverage:</strong> ${dates.length.toLocaleString()} orders loaded • ${TF.formatDate(oldest)} → ${TF.formatDate(newest)}. Use All Dates or a custom range to review older months.`;
   }
 
   function updateFilterUi() {

@@ -28,7 +28,7 @@
         <div class="card-body dashboard-filter-grid">
           <label>Date basis<select id="dashboardDateBasis"><option value="order">Order Date</option><option value="payment">Payment Date</option><option value="shipped">Shipped Date</option><option value="delivered">Delivered Date</option></select></label>
           <label>Date range<select id="dashboardPreset"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="last7" selected>Last 7 Days</option><option value="last30">Last 30 Days</option><option value="last90">Last 90 Days</option><option value="this_week">This Week</option><option value="this_month">This Month</option><option value="all">All Dates</option><option value="custom">Custom Range</option></select></label>
-          <label>Status<select id="dashboardStatus"><option value="all">All Statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="shipped">Shipped</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled / Refunded</option></select></label>
+          <label>Status<select id="dashboardStatus"><option value="all">All Statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="shipped">Shipped</option><option value="delivered">Delivered</option></select></label>
           <label id="dashboardStartWrap" class="hidden">Start date<input id="dashboardStart" type="date"></label>
           <label id="dashboardEndWrap" class="hidden">End date<input id="dashboardEnd" type="date"></label>
           <label>Fulfillment staff<select id="dashboardStaff"><option value="all">All Staff</option></select></label>
@@ -38,9 +38,9 @@
       </article>
       <div id="dashboardDataCoverage" class="dashboard-coverage"><strong>Data coverage:</strong> Loading historical business performance…</div>
 
-      <h3>Business Performance — All History</h3>
+      <h3>Business Performance — Excludes cancelled and refunded orders</h3>
       <section class="kpi-grid six dashboard-number-grid">
-        <article class="kpi number-card cash"><span>Cash Collected</span><strong id="kpiCash">—</strong><small>Verified payments</small></article>
+        <article class="kpi number-card cash"><span>Cash Collected</span><strong id="kpiCash">—</strong><small>Verified payments on included orders</small></article>
         <article class="kpi number-card"><span>Product Sales</span><strong id="kpiProductSales">—</strong><small>Product payment allocations</small></article>
         <article class="kpi number-card"><span>Shipping Fees Collected</span><strong id="kpiShipping">—</strong><small>Customer shipping paid</small></article>
         <article class="kpi number-card"><span>Orders</span><strong id="kpiOrders">—</strong><small>Unique orders</small></article>
