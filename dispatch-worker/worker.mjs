@@ -200,11 +200,12 @@ export function transition(r,action,id,d,staff,at=nowISO()){
  if(r.history.length>1000)throw err('Record history limit reached. Create a related record with the same reference.');
  return {record:r,photos,replayed:false};
 }
-async function save(req,env,s){const {p_action:action,p_id:id,p_data:input}=await bodyJSON(req);if(!input||typeof input!=='object')throw err('Invalid record.');const old=await stmt(env,'SELECT data,version FROM records WHERE id=?',String(id)).first();const d=action==='create'&&!old?await numbers.prepareCreate(env,input,id):input;const result=transition(old?JSON.parse(old.data):null,action,id,d,s);if(result.replayed)return json(id);
+async function save(req,env,s,ctx){const {p_action:action,p_id:id,p_data:input}=await bodyJSON(req);if(!input||typeof input!=='object')throw err('Invalid record.');const old=await stmt(env,'SELECT data,version FROM records WHERE id=?',String(id)).first();const d=action==='create'&&!old?await numbers.prepareCreate(env,input,id):input;const result=transition(old?JSON.parse(old.data):null,action,id,d,s);if(result.replayed)return json(id);
  for(const p of result.photos||[]){const found=await stmt(env,"SELECT path FROM photos WHERE path=? AND owner_id=? AND state='uploaded' AND record_id IS NULL",p.path,s.id).first();if(!found)throw err('Photo is unavailable or already used. Remove it and upload again.',409);}
  const data=JSON.stringify(result.record);if(encoder.encode(data).length>1500000)throw err('Record is full. Create a related record with the same order reference.');
  try{if(!old)await stmt(env,'INSERT INTO records(id,data) VALUES(?,?)',id,data).run();else{const update=await stmt(env,'UPDATE records SET data=?,version=version+1 WHERE id=? AND version=?',data,id,old.version).run();if(!update.meta.changes)throw err('Another staff member updated this record. Retry to merge your upload.',409);}}
  catch(e){if(e.status)throw e;if(String(e).includes('PHOTO_NOT_READY'))throw err('Photo expired or was already attached. Upload it again.',409);if(String(e).includes('UNIQUE')){if(d.numbers_order_id&&d.kind==='shipped'){const existing=await numbers.shipment(env,d.numbers_order_id);if(existing)throw numbers.duplicate(existing.id);}throw err('Record changed. Refresh and check before retrying.',409);}throw e;}
+ if(result.record.numbers_order_id)ctx.waitUntil(numbers.syncProofs(env,result.record.kind==='shipped'?id:null).catch(e=>console.warn('Proof sync will retry',String(e).slice(0,120))));
  return json(id);
 }
 async function list(env,url){const id=url.searchParams.get('id'),ref=url.searchParams.get('reference');if(id){const r=await stmt(env,'SELECT data FROM records WHERE id=?',id).first();return json(r?[JSON.parse(r.data)]:[]);}
@@ -462,7 +463,7 @@ export default {
     else if(url.pathname==='/records'&&req.method==='GET')res=await list(env,url);
     else if(url.pathname==='/orders'&&req.method==='GET')res=await numbers.search(env,url);
     else if(url.pathname==='/orders/link'&&req.method==='POST')res=await numbers.link(env,req);
-    else if(url.pathname==='/save'&&req.method==='POST')res=await save(req,env,s);
+    else if(url.pathname==='/save'&&req.method==='POST')res=await save(req,env,s,ctx);
     else if(url.pathname==='/photos'&&req.method==='POST')res=await upload(req,env,s);
     else if(url.pathname==='/photo'&&req.method==='GET')res=await photo(env,url,s);
     else if(url.pathname==='/health'&&req.method==='GET')res=json({ok:true,cleanupEnabled:env.CLEANUP_ENABLED==='true'});
@@ -478,5 +479,5 @@ export default {
  }
  const h=new Headers(res.headers);h.set('Vary','Origin');h.set('X-Content-Type-Options','nosniff');if(originAllowed){h.set('Access-Control-Allow-Origin',origin);h.set('Access-Control-Allow-Methods','GET, POST, OPTIONS');h.set('Access-Control-Allow-Headers','Authorization, Content-Type');h.set('Access-Control-Max-Age','600');}return new Response(res.body,{status:res.status,headers:h});
  },
- scheduled(event,env,ctx){ctx.waitUntil(cleanup(env));}
+ scheduled(event,env,ctx){ctx.waitUntil(cleanup(env));ctx.waitUntil(numbers.syncProofs(env).catch(e=>console.warn('Proof sync retry',String(e).slice(0,120))));}
 };
