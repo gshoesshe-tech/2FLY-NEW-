@@ -1,7 +1,10 @@
 (() => {
   'use strict';
   const TF = window.TwoFly;
-  let shipments = [];
+  let shipments = [], bookingAccounts=[];
+  const bookingOptions=(value='')=>'<option value="">Select J&T account</option>'+bookingAccounts.filter(a=>a.active).map(a=>'<option value="'+TF.esc(a.id)+'"'+(value===a.id?' selected':'')+'>'+TF.esc(a.label)+'</option>').join('');
+  async function loadBookingAccounts(){const r=await TF.state.supa.rpc('shipment_followup_accounts_v1');if(r.error)throw r.error;bookingAccounts=r.data||[];const select=TF.$('shipmentBookingAccount'),old=select.value;select.innerHTML=bookingOptions(old);if(bookingAccounts.some(a=>a.active&&a.id===old))select.value=old;}
+  function selectedBookingAccount(){const id=TF.$('shipmentBookingAccount').value;if(!id)throw Error('Select the J&T booking account first. Add accounts in Shipment Follow-ups if needed.');return id;}
   let selectedId = null;
   const selected = new Set();
 
@@ -192,10 +195,13 @@
     }
     const parcels = orderParcelRows(row.order_id);
     const events = await loadEvents(row.order_id);
+    const booking=await TF.state.supa.rpc('shipment_followup_record_v1',{p_order_id:row.order_id,p_shipment_id:row.id});
+    if(selectedId!==row.id)return;
+    const linked=booking.data||{};
 
     let action = '';
     if (row.status === 'needs_waybill') {
-      action = `<label>J&T order number <small>(optional)</small><input id="panelJtOrder" value="${TF.esc(row.jt_order_number || '')}" placeholder="Available when waybill is created"></label>
+      action = `<label>J&T booking account<select id="panelJtAccount">${bookingOptions(linked.account_id||TF.$('shipmentBookingAccount').value)}</select></label><label>J&T order number <small>(optional)</small><input id="panelJtOrder" value="${TF.esc(linked.booking_ref||row.jt_order_number || '')}" placeholder="Available when waybill is created"></label>
         <button id="panelWaybillBtn" class="btn primary" type="button">Mark Waybill Created</button>`;
     } else if (row.status === 'awaiting_pickup') {
       action = `<div class="notice">Only confirm after this physical parcel has been handed to J&T.</div>
@@ -216,7 +222,7 @@
       <div class="waybill-info-grid">
         <div><span>Customer</span><strong>${TF.esc(row.customer_name || '—')}</strong></div>
         <div><span>Phone</span><strong>${TF.esc(row.phone || '—')}</strong></div>
-        <div><span>Order date</span><strong>${TF.formatDate(row.order_date)}</strong></div>
+        <div><span>Order date</span><strong>${TF.formatDate(row.order_date)}</strong></div><div><span>Booking account</span><strong>${TF.esc(linked.account_name||'Unknown account')}</strong></div>
         <div><span>Total pieces</span><strong>${TF.num(row.total_quantity).toLocaleString()}</strong></div>
         <div class="span-2"><span>Address</span><strong>${TF.esc(row.address || '—')}</strong></div>
       </div>
@@ -255,7 +261,7 @@
     `;
 
     TF.$('panelParcelCountBtn')?.addEventListener('click', () => updateParcelCount(row));
-    TF.$('panelWaybillBtn')?.addEventListener('click', () => shipmentAction(row,'waybill',{jt:TF.$('panelJtOrder').value}));
+    TF.$('panelWaybillBtn')?.addEventListener('click', () => shipmentAction(row,'waybill',{jt:TF.$('panelJtOrder').value,account:TF.$('panelJtAccount').value}).catch(e=>TF.fail(e,'Waybill update failed')));
     TF.$('panelPickupBtn')?.addEventListener('click', () => {
       if (confirm('Confirm this parcel was physically handed to J&T?')) shipmentAction(row,'pickup');
     });
@@ -281,7 +287,8 @@
     if (action === 'ship' && !String(values.tracking || '').trim()) {
       TF.toast('Enter the actual J&T tracking number first',true); return;
     }
-    const result = await TF.state.supa.rpc('fulfillment_action_v2',args);
+    if(action==='waybill'&&!values.account)throw Error('Select the actual J&T booking account first.');
+    const result = action==='waybill'?await TF.state.supa.rpc('shipment_followup_action_v1',{p_order_id:row.order_id,p_shipment_id:row.id,p_action:'waybill',p_account:values.account,p_booking:values.jt||null}):await TF.state.supa.rpc('fulfillment_action_v2',args);
     if (result.error) throw result.error;
     TF.toast(action === 'waybill' ? 'Waybill created' : action === 'pickup' ? 'Pickup confirmed' : 'Tracking saved and parcel shipped');
     await load();
@@ -331,7 +338,9 @@
     );
     if (!eligible.length) { TF.toast('No eligible selected parcels',true); return; }
     if (!confirm(`${action === 'waybill' ? 'Mark waybill created for' : 'Confirm physical pickup for'} ${eligible.length} selected parcel(s)?`)) return;
-    const result = await TF.state.supa.rpc('fulfillment_bulk_action_v2',{p_shipment_ids:eligible.map(r=>r.id),p_action:action});
+    let result;
+    if(action==='waybill'){const account=selectedBookingAccount();if(eligible.length>100)throw Error('Select up to 100 parcels per account.');const label=bookingAccounts.find(a=>a.id===account)?.label;if(!confirm('Confirm all selected parcels were booked in '+label+'?'))return;result=await TF.state.supa.rpc('shipment_followup_waybill_batch_v1',{p_ids:eligible.map(r=>r.id),p_account:account});}
+    else result=await TF.state.supa.rpc('fulfillment_bulk_action_v2',{p_shipment_ids:eligible.map(r=>r.id),p_action:action});
     if (result.error) throw result.error;
     selected.clear();
     TF.toast(`${eligible.length} parcel(s) updated`);
@@ -416,7 +425,7 @@
           if(action==='waybill') {
             const jt=prompt('J&T order number (optional):',row.jt_order_number||'');
             if(jt===null) return;
-            await shipmentAction(row,'waybill',{jt});
+            await shipmentAction(row,'waybill',{jt,account:selectedBookingAccount()});
           }
           if(action==='pickup') {
             if(confirm('Confirm this physical parcel was handed to J&T?')) await shipmentAction(row,'pickup');
@@ -446,5 +455,5 @@
     setInterval(()=>{ if(!document.hidden) load().catch(e=>console.warn('Shipment auto-refresh failed',e)); },60000);
   }
 
-  TF.ready.then(async()=>{bind();await load();}).catch(error=>TF.fail(error,'Shipment Management failed'));
+  TF.ready.then(async()=>{bind();await Promise.all([loadBookingAccounts(),load()]);}).catch(error=>TF.fail(error,'Shipment Management failed'));
 })();
