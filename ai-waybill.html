@@ -47,8 +47,16 @@
 <div class="waybill-inline-actions"><button class="btn primary" id="wiRead">Read Screenshots</button><button class="btn" id="wiManual">Add Manually</button><a class="btn" href="./shipment-followups.html">Manage Accounts</a></div>
 <p class="muted">Images are read locally in your browser. Only reviewed booking details are saved. Booking barcodes are not tracking numbers. No automatic pickup or payment confirmation.</p><div id="wiProgress" role="status"></div>
 </div></article>
-<section class="kpi-grid four"><article class="kpi"><span>Batch rows</span><strong id="wiTotal">0</strong></article><article class="kpi"><span>Ready for review</span><strong id="wiReady">0</strong></article><article class="kpi"><span>Needs attention</span><strong id="wiReview">0</strong></article><article class="kpi"><span>Saved</span><strong id="wiDone">0</strong></article></section>
-<article class="card"><div class="card-head"><div><h3>Review and confirm</h3><p>Review the matching order and booking number. Confirm to record the parcel as packed and its waybill as created.</p></div></div><div class="card-body"><p class="muted">Confirming a waybill records the missing packing and booking stages together. Pickup and tracking remain separate.</p><button class="btn primary" id="wiBatch">Confirm Selected Waybills</button></div><div class="card-body" id="wiRows"><p>No screenshots read yet.</p></div></article>
+<section class="kpi-grid four">
+<article class="kpi"><span>Batch rows</span><strong id="wiTotal">0</strong></article>
+<article class="kpi"><span>Ready to update</span><strong id="wiReady">0</strong></article>
+<article class="kpi"><span>Already booked</span><strong id="wiExisting">0</strong></article>
+<article class="kpi"><span>Already shipped / delivered</span><strong id="wiShipped">0</strong></article>
+<article class="kpi"><span>Duplicate screenshots</span><strong id="wiDuplicates">0</strong></article>
+<article class="kpi"><span>Needs review</span><strong id="wiReview">0</strong></article>
+<article class="kpi"><span>Newly updated</span><strong id="wiDone">0</strong></article>
+</section>
+<article class="card"><div class="card-head"><div><h3>Review and confirm</h3><p>Review the matching order and booking number. Confirm to record the parcel as packed and its waybill as created.</p></div></div><div class="card-body"><p class="muted">Confirming a waybill records the missing packing and booking stages together. Pickup and tracking remain separate.</p><div class="waybill-inline-actions"><button class="btn" id="wiSelectAll">Select All Ready</button><button class="btn" id="wiSelectNone">Clear Selection</button><button class="btn primary" id="wiBatch" disabled>Confirm 0 Selected Waybills</button></div><p class="muted">Review each suggested match first. Already recorded bookings and duplicate screenshots are automatically excluded from confirmation.</p></div><div class="card-body" id="wiRows"><p>No screenshots read yet.</p></div></article>
 </main>
     </section>
   </div>
