@@ -951,6 +951,8 @@
 
   function quickMenuActions(order) {
     const actions = [];
+    actions.push(`<button type="button" data-action="copyUpdate" data-id="${order.id}">Copy Customer Update</button>`);
+    if (isDelayedOrder(order)||isHeldOrder(order))actions.push(`<button type="button" data-action="copyDelay" data-id="${order.id}">Copy Delay Update</button>`);
     if (order.facebook_profile) actions.push(`<a href="${TF.esc(facebookUrl(order.facebook_profile))}" target="_blank" rel="noopener noreferrer">Open Facebook</a>`);
     if (TF.num(order.pending_payment_count) > 0 && TF.can('confirm_payments')) actions.push(`<button type="button" data-action="pay" data-id="${order.id}">Review Payment</button>`);
     if (!TF.num(order.pending_payment_count) && (TF.can('create_orders') || TF.can('edit_orders')) && ['unpaid', 'partial'].includes(order.payment_status) && !['cancelled', 'refunded'].includes(order.status)) actions.push(`<button type="button" data-action="pay" data-id="${order.id}">Submit Payment</button>`);
@@ -1016,7 +1018,7 @@
     const result = await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'list'});
     if (result.error) throw result.error;
     TF.toast(`${order.order_number} listed in notebook`);
-    await loadOrders();
+    await refreshOrderOnly(order.id);
   }
 
   async function startPackingFromOrders(order) {
@@ -1046,7 +1048,7 @@
       if (parcel.error) throw parcel.error;
     }
     TF.toast(`${order.order_number} marked packed`);
-    await loadOrders();
+    await refreshOrderOnly(order.id);
   }
 
   function primaryOrderAction(order) {
@@ -1222,6 +1224,31 @@
     throw new Error('Orders exceed the supported load limit.');
   }
 
+  // Fetch the authoritative changed record and its related rows; do not reload all history.
+  async function refreshOrderOnly(id) {
+    if(!isListPage()||!ordersLoaded){await loadOrders();return;}
+    const version=orderLoadVersion;
+    try{
+      const [rows,states,parcels,items,payments]=await Promise.all([
+        fetchOrderScope(id),
+        TF.state.supa.from('fulfillment_order_state_v2').select('*').eq('order_id',id).maybeSingle(),
+        TF.state.supa.from('fulfillment_shipments_v2').select('id,order_id,status,parcel_number').eq('order_id',id).order('parcel_number'),
+        TF.state.supa.from('order_items').select('order_id,category_id,product_name,sku,quantity').eq('order_id',id).order('line_number'),
+        TF.state.supa.from('payments').select('payment_date').eq('order_id',id).eq('status','verified').order('payment_date')
+      ]);
+      if(states.error||parcels.error||items.error||payments.error)throw states.error||parcels.error||items.error||payments.error;
+      if(version!==orderLoadVersion)return;
+      const fresh=rows[0];
+      orders=orders.filter(o=>o.id!==id);
+      if(fresh&&fresh.ops_scope===(newOperation?'current':'legacy'))orders.push(fresh);
+      if(states.data)fulfillmentStateByOrder.set(id,states.data);else fulfillmentStateByOrder.delete(id);
+      fulfillmentShipmentsByOrder.set(id,parcels.data||[]);
+      orderItemsByOrder.set(id,items.data||[]);
+      paymentDatesByOrder.set(id,[...new Set((payments.data||[]).map(x=>x.payment_date))]);
+      renderOrders();
+    }catch(e){console.warn('Individual order refresh failed',e);await loadOrders();}
+  }
+
   async function loadOrders() {
     const params = new URLSearchParams(location.search);
     const editId = params.get('edit');
@@ -1308,20 +1335,20 @@
     return summarizeStoredItems(items).map((item) => `${item.category} ×${item.quantity} — ${TF.money(item.line_total)}`).join('\n');
   }
 
-  function customerUpdate(order) {
-    const status = simpleStatus(order);
-    const method = fulfillmentText(order);
-    const tracking = isJnt(order) && order.tracking_number ? `
-Tracking number: ${order.tracking_number}` : '';
-    if (TF.num(order.pending_payment_count) > 0) return `Hi! Nareceive na po namin ang payment details for ${order.order_number}. For verification pa po ito. We’ll update you once confirmed.`;
-    if (status === 'pending') return `Hi! Pending pa po ang order ${order.order_number}. We’ll update you once processing na.`;
-    if (status === 'processing') return isJnt(order)
-      ? `Hi! Processing na po ang order ${order.order_number} for J&T.${tracking}`
-      : `Hi! Processing na po ang order ${order.order_number} for ${method}. No tracking number is needed for this method.`;
-    return isJnt(order)
-      ? `Hi! Delivered na po ang order ${order.order_number}.${tracking}
-Thank you for ordering!`
-      : `Hi! Completed na po ang order ${order.order_number} through ${method}. Thank you for ordering!`;
+  function customerUpdate(order, mode='auto') {
+    const status=order.status, paid=['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0;
+    const tracking=isJnt(order)&&order.tracking_number ? '\nTracking number: '+order.tracking_number : '';
+    const ref=order.order_number, method=fulfillmentText(order);
+    if(['cancelled','refunded'].includes(status))return 'hello po, regarding order '+ref+', please contact our team for assistance.';
+    if(mode==='delay'||(mode==='auto'&&(isDelayedOrder(order)||isHeldOrder(order))))return 'hello po, sorry for the delay with order '+ref+'. inaasikaso na po namin and we’ll send an update once available. thank you po sa patience.';
+    if(status==='delivered')return 'hello po, completed na po ang order '+ref+'.'+tracking+'\nthank you po for choosing 2fly.galleria!';
+    if(status==='shipped')return 'hello po, dispatched na po ang order '+ref+' via '+method+'.'+tracking+'\nthank you po!';
+    if(status==='ready_to_ship')return 'hello po, packed na po ang order '+ref+', for shipment/pickup na po.'+tracking+'\nthank you po!';
+    if(TF.num(order.pending_payment_count)>0)return 'hello po, received na po namin ang payment details for '+ref+'. for verification pa po ito. update po namin kayo once confirmed.';
+    if(status==='packing')return 'hello po, preparing na po ang order '+ref+'. update po namin kayo once packed.';
+    if(paid)return 'payment verified po! ✅ confirmed na po ang payment for '+ref+'. thank you po! order processing takes 2–3 days; possible delays during high-volume periods.';
+    if(order.payment_status==='partial')return 'hello po, partial payment verified for '+ref+'. remaining balance: '+TF.money(order.remaining_balance)+'. thank you po!';
+    return 'hello po, pending pa po ang order '+ref+'. update po namin kayo once confirmed.';
   }
 
   function updateOperationTrackingRule() {
@@ -1464,10 +1491,11 @@ Thank you for ordering!`
   async function openOrder(id, focusPayment = false, focusTracking = false) {
     const order = orders.find((row) => row.id === id);
     if (!order) return;
-    const [itemsResult, activityResult, paymentsResult] = await Promise.all([
+    const [itemsResult, activityResult, paymentsResult, opsEvents] = await Promise.all([
       TF.state.supa.from('order_items').select('*').eq('order_id', id).order('line_number'),
       TF.state.supa.from('v_order_activity_v14').select('*').eq('order_id', id).order('created_at', { ascending: false }).limit(100),
-      TF.state.supa.from('v_payment_verification_queue_v16').select('*').eq('order_id', id).order('submitted_at', { ascending: false, nullsFirst: false }).order('payment_date', { ascending: false })
+      TF.state.supa.from('v_payment_verification_queue_v16').select('*').eq('order_id', id).order('submitted_at', { ascending: false, nullsFirst: false }).order('payment_date', { ascending: false }),
+      TF.state.supa.from('fulfillment_events_v2').select('action,actor_name,created_at,details').eq('order_id',id).order('created_at',{ascending:false}).limit(100)
     ]);
     if (itemsResult.error || activityResult.error || paymentsResult.error) throw itemsResult.error || activityResult.error || paymentsResult.error;
     activeOrder = order;
@@ -1501,7 +1529,9 @@ Thank you for ordering!`
     TF.$('operationCustomerNote').value = order.customer_update_note || '';
     TF.$('operationStatusNote').value = '';
     TF.$('customerUpdatePreview').textContent = customerUpdate(order);
-    TF.$('activityList').innerHTML = (activityResult.data || []).map((activity) => `<div class="timeline-item"><span></span><div><strong>${TF.esc(activity.action.replaceAll('_', ' '))}</strong><small>${TF.formatDateTime(activity.created_at)} • ${TF.esc(activity.full_name || activity.email || 'System')}</small>${activity.old_status !== activity.new_status && simpleStatusFromRaw(activity.old_status) !== simpleStatusFromRaw(activity.new_status) ? `<p>${simpleStatusLabel(simpleStatusFromRaw(activity.old_status))} → ${simpleStatusLabel(simpleStatusFromRaw(activity.new_status))}</p>` : ''}</div></div>`).join('') || '<div class="empty">No activity history yet.</div>';
+    const timeline=[...(activityResult.data||[]).map(x=>({...x,actor:x.full_name||x.email||'System'})),...(opsEvents.data||[]).map(x=>({...x,actor:x.actor_name||'System'}))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,150);
+    TF.$('activityList').innerHTML=timeline.map(a=>'<div class="timeline-item"><span></span><div><strong>'+TF.esc(String(a.action||'Activity').replaceAll('_',' '))+'</strong><small>'+TF.formatDateTime(a.created_at)+' · '+TF.esc(a.actor)+'</small>'+(a.details?.reason?'<p>'+TF.esc(a.details.reason)+'</p>':'')+'</div></div>').join('')||'<div class="empty">No activity history yet.</div>';
+    if(opsEvents.error)TF.$('activityList').insertAdjacentHTML('beforeend','<p class="muted">Fulfillment activity unavailable. Refresh to retry.</p>');
     TF.$('detailRaw').textContent = order.raw_order_form || 'No original form saved.';
     TF.$('editOrderBtn').classList.toggle('hidden', !TF.can('edit_orders') || ['packing', 'ready_to_ship', 'shipped', 'delivered', 'cancelled', 'refunded'].includes(order.status));
     TF.$('cancelOrderBtn').classList.toggle('hidden', !TF.isManagement() || ['cancelled', 'refunded', 'delivered'].includes(order.status));
@@ -1591,8 +1621,7 @@ Thank you for ordering!`
       if (result.error) throw result.error;
       TF.toast(decision === 'confirm' ? 'Payment verified and inventory updated' : 'Payment submission rejected');
       TF.$('orderDialog').close();
-      await loadOrders();
-      if (orderId) await openOrder(orderId, true, false);
+      if(orderId){await refreshOrderOnly(orderId);await openOrder(orderId,true,false);}else await loadOrders();
     } catch (error) {
       TF.fail(error, 'Payment review failed');
     } finally {
@@ -1658,7 +1687,7 @@ Thank you for ordering!`
       TF.toast(`Order marked ${simpleStatusLabel(desired)}`);
       const id = activeOrder.id;
       TF.$('orderDialog').close();
-      await loadOrders();
+      await refreshOrderOnly(id);
       await openOrder(id);
     } catch (error) {
       TF.fail(error, 'Order update failed');
@@ -1681,7 +1710,7 @@ Thank you for ordering!`
     });
     if (result.error) throw result.error;
     if (!quiet) TF.toast(`Order marked ${simpleStatusLabel(simpleStatusFromRaw(status))}`);
-    if(reload)await loadOrders();
+    if(reload)await refreshOrderOnly(order.id);
   }
 
   async function completeOrder(order) {
@@ -1716,7 +1745,7 @@ Thank you for ordering!`
     });
     if(result.error) throw result.error;
     TF.toast(hold?'Order moved to Needs Attention':'Order released from hold');
-    await loadOrders();
+    await refreshOrderOnly(order.id);
   }
 
   async function setOrderFlag(order, flag, enabled) {
@@ -1741,7 +1770,7 @@ Thank you for ordering!`
     if (result.error) throw result.error;
 
     TF.toast(enabled ? `${order.order_number} marked ${label}` : `${label} cleared`);
-    await loadOrders();
+    await refreshOrderOnly(order.id);
   }
 
   async function tableAction(event) {
@@ -1766,6 +1795,8 @@ Thank you for ordering!`
       const order = orders.find((row) => row.id === button.dataset.id);
       if (!order) return;
       try {
+        if (button.dataset.action === 'copyUpdate') await TF.copyText(customerUpdate(order),'Customer update copied');
+        if (button.dataset.action === 'copyDelay') await TF.copyText(customerUpdate(order,'delay'),'Delay update copied');
         if (button.dataset.action === 'view') await openOrder(order.id);
         if (button.dataset.action === 'pay') await openOrder(order.id, true, false);
         if (button.dataset.action === 'processing') {
