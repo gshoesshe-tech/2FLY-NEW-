@@ -1249,6 +1249,28 @@
     }catch(e){console.warn('Individual order refresh failed',e);await loadOrders();}
   }
 
+  let flagPolling=false;
+  async function refreshFlagStates(){
+    if(flagPolling||document.hidden||!ordersLoaded||!isListPage())return;
+    flagPolling=true;
+    const version=orderLoadVersion;
+    try{
+      const ids=orders.filter(o=>isLateInputOrder(o)||isDelayedOrder(o)).map(o=>o.id);
+      let changed=false;
+      for(let i=0;i<ids.length;i+=100){
+        const res=await TF.state.supa.from('fulfillment_order_state_v2').select('*').in('order_id',ids.slice(i,i+100));
+        if(res.error)throw res.error;
+        if(version!==orderLoadVersion)return;
+        for(const row of res.data||[]){
+          const prev=fulfillmentStateByOrder.get(row.order_id);
+          if(prev?.late_input!==row.late_input||prev?.delayed!==row.delayed||prev?.on_hold!==row.on_hold)changed=true;
+          if(!prev?.updated_at||String(row.updated_at)>=String(prev.updated_at))fulfillmentStateByOrder.set(row.order_id,row);
+        }
+      }
+      if(changed)renderOrders();
+    }catch(e){console.warn('Priority flag refresh failed',e);}finally{flagPolling=false;}
+  }
+
   async function loadOrders() {
     const params = new URLSearchParams(location.search);
     const editId = params.get('edit');
@@ -1919,6 +1941,8 @@
   function applyQueryFilter() {
     if (!isListPage()) return;
     const params = new URLSearchParams(location.search);
+    const workflow = params.get('workflow');
+    if (['all','late','delayed','hold'].includes(workflow)) orderWorkflowTab=workflow;
     const value = params.get('filter');
     if (value && [...TF.$('orderFilter').options].some((option) => option.value === value)) TF.$('orderFilter').value = value;
     const assignFromParam = (param, id) => {
@@ -2019,6 +2043,11 @@ ${itemText(activeItems)}`, 'Order details copied'));
     }
     window.addEventListener('twofly:refresh', () => loadOrders().catch((error) => TF.fail(error, 'Orders failed')));
     await loadOrders();
+    if(isListPage()){
+      setInterval(refreshFlagStates,30000);
+      window.addEventListener('twofly:dispatch-proof',refreshFlagStates);
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshFlagStates();});
+    }
   }).catch((error) => TF.fail(error, 'Orders failed'));
 
 })();
