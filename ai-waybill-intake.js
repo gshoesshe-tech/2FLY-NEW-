@@ -8,29 +8,68 @@ const norm=v=>String(v||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 function extract(text){const vals=new Set();for(const line of String(text||'').split(/\r?\n/)){const s=line.trim();if(/^[\d -]+$/.test(s)){const v=s.replace(/[ -]/g,'');if(valid(v))vals.add(v);}}return [...vals];}
 function recipient(text){const lines=String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);return lines.find(s=>/^[\p{L}][\p{L} .'-]{2,100}$/u.test(s)&&s.split(/\s+/).length>=2&&!/^(please|view|service|courier|during|doorstep)\b/i.test(s))||'';}
 function makeRow(file){return {id:++seq,file,url:file?URL.createObjectURL(file):'',name:'',booking:'',destination:'',candidates:[],choice:'',selected:false,state:'review',message:'Review recipient and booking number.'};}
-function eligible(c,r){if(!c)return false;if(c.jt_order_number===r.booking&&c.parcel_status!=='needs_waybill')return true;return c.payment_ready&&!c.on_hold&&(!c.current_ops||c.listed)&&['confirmed','ready_to_pack','packing','ready_to_ship'].includes(c.status)&&(!c.shipment_id||c.parcel_status==='needs_waybill')&&(!c.jt_order_number||c.jt_order_number===r.booking);}
+function sameBooking(c,r){return !!c&&valid(r.booking)&&String(c.jt_order_number||'').trim()===r.booking.trim();}
+function recorded(c,r){return sameBooking(c,r)&&['awaiting_pickup','awaiting_tracking','shipped','delivered'].includes(c.parcel_status);}
+function eligible(c,r){if(!c||recorded(c,r))return false;return c.payment_ready&&!c.on_hold&&(!c.current_ops||c.listed)&&['confirmed','ready_to_pack','packing','ready_to_ship'].includes(c.status)&&(!c.shipment_id||c.parcel_status==='needs_waybill')&&(!c.jt_order_number||sameBooking(c,r));}
 function choiceKey(c){return c.order_id+'|'+(c.shipment_id||'');}
 function chosen(r){return r.candidates.find(c=>choiceKey(c)===r.choice);}
-function ready(r){return r.state!=='saved'&&r.state!=='saving'&&valid(r.booking)&&eligible(chosen(r),r);}
-function duplicates(r){return rows.some(x=>x!==r&&valid(x.booking)&&x.booking===r.booking);}
-function counts(){const open=rows.filter(r=>r.state!=='saved');$('wiTotal').textContent=rows.length;$('wiReady').textContent=open.filter(r=>ready(r)&&!duplicates(r)).length;$('wiReview').textContent=open.filter(r=>!ready(r)||duplicates(r)).length;$('wiDone').textContent=rows.length-open.length;}
-function reason(c,r){if(c.jt_order_number===r.booking&&c.parcel_status!=='needs_waybill')return 'already booked';if(c.on_hold)return 'on hold';if(!c.payment_ready)return 'payment not verified';if(c.current_ops&&!c.listed)return 'notebook step required';if(!eligible(c,r))return 'not eligible for new booking';return 'eligible';}
+function duplicate(r){return valid(r.booking)&&rows.some(x=>x!==r&&x.id<r.id&&valid(x.booking)&&x.booking.trim()===r.booking.trim());}
+function targetConflict(r){const c=chosen(r);return !!c&&rows.some(x=>x!==r&&x.state!=='saved'&&!duplicate(x)&&valid(x.booking)&&x.booking.trim()!==r.booking.trim()&&chosen(x)&&choiceKey(chosen(x))===choiceKey(c)&&!recorded(chosen(x),x));}
+function classification(r){
+ if(r.state==='saved')return r.outcome==='existing'?'existing':'saved';
+ if(r.state==='saving')return 'saving';
+ if(duplicate(r))return 'duplicate';
+ const c=chosen(r);
+ const exactRef=r.candidates.filter(x=>sameBooking(x,r));
+ if(exactRef.length&&(exactRef.length!==1||!c||!sameBooking(c,r)))return 'review';
+ if(recorded(c,r))return ['shipped','delivered'].includes(c.parcel_status)?'shipped':'existing';
+ if(!valid(r.booking)||!eligible(c,r)||targetConflict(r)||r.failed)return 'review';
+ return 'ready';
+}
+function ready(r){return classification(r)==='ready';}
+const labels={ready:'Ready to update',existing:'Waybill already recorded',shipped:'Already shipped / delivered',duplicate:'Duplicate screenshot — skipped',review:'Needs review',saving:'Saving…',saved:'Updated successfully'};
+function reason(c,r){if(recorded(c,r))return c.parcel_status==='delivered'?'already delivered':c.parcel_status==='shipped'?'already shipped':'already booked';if(c.jt_order_number&&!sameBooking(c,r))return 'different booking number';if(c.on_hold)return 'on hold';if(!c.payment_ready)return 'payment not verified';if(c.current_ops&&!c.listed)return 'notebook step required';if(!eligible(c,r))return 'not eligible for new booking';return 'eligible';}
+function totals(){const out={ready:0,existing:0,shipped:0,duplicate:0,review:0,saving:0,saved:0};for(const r of rows)out[classification(r)]++;return out;}
+function counts(){
+ const t=totals();for(const [id,n] of [['wiTotal',rows.length],['wiReady',t.ready],['wiExisting',t.existing],['wiShipped',t.shipped],['wiDuplicates',t.duplicate],['wiReview',t.review],['wiDone',t.saved]])$(id).textContent=n;
+ for(const r of rows)if(!ready(r))r.selected=false;
+ const selected=rows.filter(r=>r.selected&&ready(r)).length;
+ $('wiBatch').textContent='Confirm '+selected+' Selected Waybill'+(selected===1?'':'s');
+ $('wiBatch').disabled=busy||!selected;
+ $('wiSelectAll').disabled=busy||!t.ready;
+ $('wiSelectNone').disabled=busy||!selected;
+}
+function summary(prefix){const t=totals();return prefix+' '+t.saved+' updated · '+(t.existing+t.shipped)+' already recorded · '+t.duplicate+' duplicate screenshots · '+t.review+' need review · '+t.ready+' ready.';}
 function render(){
- counts();$('wiRows').innerHTML=rows.map(r=>'<article class="card" style="margin-bottom:12px"><div class="card-body" data-wi-row="'+r.id+'"><div style="display:flex;gap:12px;align-items:start;flex-wrap:wrap">'+(r.url?'<a href="'+esc(r.url)+'" target="_blank" rel="noopener"><img src="'+esc(r.url)+'" alt="Waybill screenshot" style="width:180px;max-width:100%;border-radius:8px"></a>':'')+'<div style="flex:1;min-width:230px"><strong>'+esc(r.file?.name||'Manual booking')+'</strong><p class="muted">'+esc(r.message)+(duplicates(r)?' · Duplicate in this batch; remove one before saving.':'')+'</p><div class="form-grid cols-2"><label>Recipient / order number<input data-field="name" value="'+esc(r.name)+'" '+(r.state==='saved'?'disabled':'')+'></label><label>Exact booking barcode<input data-field="booking" inputmode="numeric" value="'+esc(r.booking)+'" '+(r.state==='saved'?'disabled':'')+'></label></div><p class="muted">Destination: '+esc(r.destination||'Check original screenshot')+'</p>'+
- (r.state==='saved'?'<p class="notice ok">Saved successfully. Pickup and tracking remain separate.</p>':'<button class="btn" data-act="search">Find matching orders</button> '+(r.file?'<button class="btn" data-act="retry">Retry Image Read</button> ':'')+'<button class="btn" data-act="remove">Remove</button><label>Choose correct order / parcel<select data-field="choice"><option value="">Select after reviewing screenshot</option>'+r.candidates.map(c=>'<option value="'+esc(choiceKey(c))+'" '+(r.choice===choiceKey(c)?'selected':'')+'>'+esc(c.order_number+' · '+c.customer_name+' · '+c.order_date+' · '+(c.parcel_number?'Parcel '+c.parcel_number:'New parcel')+' · '+reason(c,r))+'</option>').join('')+'</select></label>'+
- (chosen(r)?'<p class="muted">'+esc(chosen(r).address||'No address recorded')+' · '+esc(chosen(r).status)+'</p>':'')+'<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" data-field="selected" '+(r.selected?'checked':'')+' '+(ready(r)&&!duplicates(r)?'':'disabled')+'>Include in confirmation</label><button class="btn primary" data-act="confirm" '+(ready(r)&&!duplicates(r)?'':'disabled')+'>Confirm This Waybill</button>')+'</div></div></div></article>').join('')||'<p>No screenshots read yet.</p>';
+ counts();$('wiRows').innerHTML=rows.map(r=>{
+ const status=classification(r),c=chosen(r),canEdit=r.state!=='saved',skip=['existing','shipped','duplicate'].includes(status);
+ const note=status==='duplicate'?'Same booking barcode appears earlier in this batch. No second confirmation needed.':status==='existing'||status==='shipped'?'Exact booking number already exists in 2FLY. Current parcel status: '+(c?.parcel_status||'recorded')+'. No update required.':targetConflict(r)?'Different booking numbers target the same parcel. Remove or correct one; do not guess which parcel.':r.message;
+ const tone=['ready','saved','existing','shipped'].includes(status)?'ok':'warn';
+ return '<article class="card" style="margin-bottom:12px"><div class="card-body" data-wi-row="'+r.id+'"><div style="display:flex;gap:12px;align-items:start;flex-wrap:wrap">'+(r.url?'<a href="'+esc(r.url)+'" target="_blank" rel="noopener"><img src="'+esc(r.url)+'" alt="Waybill screenshot" style="width:180px;max-width:100%;border-radius:8px"></a>':'')+'<div style="flex:1;min-width:230px"><strong>'+esc(r.file?.name||'Manual booking')+'</strong><div class="notice '+tone+'" style="margin:8px 0"><strong>'+esc(labels[status])+'</strong><p>'+esc(note)+'</p></div><div class="form-grid cols-2"><label>Recipient / order number<input data-field="name" value="'+esc(r.name)+'" '+(canEdit?'':'disabled')+'></label><label>Exact booking barcode<input data-field="booking" inputmode="numeric" value="'+esc(r.booking)+'" '+(canEdit?'':'disabled')+'></label></div><p class="muted">Destination: '+esc(r.destination||'Check original screenshot')+'</p>'+
+ (r.state==='saved'?'<p class="muted">'+esc(c?.order_number||'')+' · Pickup and tracking remain separate.</p>':'<div class="waybill-inline-actions"><button class="btn" data-act="search">Find matching orders</button> '+(r.file?'<button class="btn" data-act="retry">Retry Image Read</button> ':'')+'<button class="btn" data-act="remove">Remove</button></div><label>Choose correct order / parcel<select data-field="choice"><option value="">Select after reviewing screenshot</option>'+r.candidates.map(c=>'<option value="'+esc(choiceKey(c))+'" '+(r.choice===choiceKey(c)?'selected':'')+'>'+esc(c.order_number+' · '+c.customer_name+' · '+c.order_date+' · '+(c.parcel_number?'Parcel '+c.parcel_number:'New parcel')+' · '+reason(c,r))+'</option>').join('')+'</select></label>'+
+ (c?'<p class="muted">'+esc(c.address||'No address recorded')+' · '+esc(c.status)+'</p>':'')+
+ (skip?'':'<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" data-field="selected" '+(r.selected?'checked':'')+' '+(status==='ready'?'':'disabled')+'>Include in confirmation</label><button class="btn primary" data-act="confirm" '+(status==='ready'?'':'disabled')+'>Confirm This Waybill</button>'))+'</div></div></div></article>';
+ }).join('')||'<p>No screenshots read yet.</p>';
  for(const el of document.querySelectorAll('#wiRows button,#wiRows input,#wiRows select'))if(busy)el.disabled=true;
 }
 async function search(r){
- r.selected=false;r.choice='';r.candidates=[];
- if(!r.name.trim()&&!valid(r.booking)){r.message='Enter a recipient or valid booking number.';return;}
- const list=await rpc('ai_waybill_search_v1',{p_name:r.name.trim(),p_booking:valid(r.booking)?r.booking:''});
+ r.selected=false;r.choice='';r.candidates=[];r.failed=false;
+ r.name=r.name.trim();r.booking=r.booking.trim();
+ if(!r.name&&!valid(r.booking)){r.message='Enter a recipient or valid booking number.';return;}
+ const list=await rpc('ai_waybill_search_v1',{p_name:r.name,p_booking:valid(r.booking)?r.booking:''});
  r.candidates=list||[];
- const byRef=r.candidates.filter(c=>c.jt_order_number===r.booking&&valid(r.booking));
+ const byRef=r.candidates.filter(c=>sameBooking(c,r));
  const exact=r.candidates.filter(c=>c.exact_name);
- const match=byRef.length===1?byRef[0]:byRef.length===0&&exact.length===1&&r.candidates.length<51?exact[0]:null;
+ if(byRef.length===1){
+  const c=byRef[0];
+  if(r.name&&norm(r.name)!==norm(c.customer_name)&&norm(r.name)!==norm(c.order_number)){
+   r.message='Booking number exists, but recipient differs. Check the original image and explicitly choose the matching order.';return;
+  }
+  r.choice=choiceKey(c);r.message=recorded(c,r)?'Existing booking found.':'Booking found; review remaining stages.';return;
+ }
+ const match=byRef.length===0&&exact.length===1&&r.candidates.length<51?exact[0]:null;
  if(match&&eligible(match,r)){r.choice=choiceKey(match);r.message='Suggested match. Check the recipient, address, date and parcel before confirming.';}
- else r.message=r.candidates.length?'Review available orders. Multiple or blocked matches require manual selection.':'No matching order found. Correct the name or search by order number.';
+ else r.message=r.candidates.length?'Review available orders. Multiple, conflicting or blocked matches require manual selection.':'No matching order found. Correct the name or search by order number.';
 }
 async function loadWorker(){
  if(worker)return worker;
@@ -93,34 +132,36 @@ async function read(r){
  }catch(e){r.message='Image read incomplete: '+(e.message||e)+'. Enter details manually or retry.';}
  finally{bm?.close?.();}
 }
-async function run(fn){if(busy)return;busy=true;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount'])$(id).disabled=true;render();try{await fn();}catch(e){TF.fail(e,'AI Waybill Intake');}finally{busy=false;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount'])$(id).disabled=false;render();}}
+async function run(fn){if(busy)return;busy=true;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount','wiSelectAll','wiSelectNone'])$(id).disabled=true;render();try{await fn();}catch(e){TF.fail(e,'AI Waybill Intake');}finally{busy=false;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount','wiSelectAll','wiSelectNone'])$(id).disabled=false;render();}}
 async function confirmRows(list){
  const account=$('wiAccount').value;
  if(!accounts.some(a=>a.id===account&&a.active))throw Error('Select the actual J&T booking account.');
 
  if(!list.length)throw Error('Select reviewed waybills first.');
- if(list.some(r=>!ready(r)||duplicates(r)))throw Error('Resolve invalid or duplicate booking rows before confirmation.');
+ if(list.some(r=>!ready(r)))throw Error('Resolve invalid or duplicate booking rows before confirmation.');
  // The explicit Confirm Waybill button is the staff's attestation of packing and booking.
  for(const r of list){const c=chosen(r);r.state='saving';r.message='Saving…';render();try{
  const result=await rpc('ai_waybill_confirm_v1',{p_order_id:c.order_id,p_shipment_id:c.shipment_id,p_account:account,p_booking:r.booking,p_attest:true});
- r.state='saved';r.selected=false;r.message=result.already_recorded?'Already recorded — no packing steps repeated.':'Waybill saved — awaiting pickup.';
- }catch(e){r.state='review';r.selected=false;r.message='Not saved: '+(e.message||e);}}
- $('wiProgress').textContent='Confirmation complete. Review any failed rows.';
+ r.state='saved';r.outcome=result.already_recorded?'existing':'saved';r.selected=false;r.message=result.already_recorded?'Already recorded — no packing steps repeated.':'Waybill saved — awaiting pickup.';
+ }catch(e){r.state='review';r.failed=true;r.selected=false;r.message='Not saved: '+(e.message||e);}}
+ $('wiProgress').textContent=summary('Confirmation complete:');
 }
 TF.ready.then(async()=>{
  accounts=await rpc('shipment_followup_accounts_v1')||[];
  $('wiAccount').innerHTML='<option value="">Select actual booking account</option>'+accounts.filter(a=>a.active).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label)+'</option>').join('');
  $('wiAccount').onchange=()=>{rows.forEach(r=>r.selected=false);render();};
- $('wiRead').onclick=()=>run(async()=>{const files=[...$('wiFiles').files];if(!files.length)throw Error('Select screenshots first.');if(files.length+rows.filter(r=>r.state!=='saved').length>50)throw Error('Maximum 50 unsaved screenshots per batch.');for(const f of files){if(!f.type.startsWith('image/')||f.size>15*1024*1024)throw Error('Use image files under 15 MB each.');}
+ $('wiRead').onclick=()=>run(async()=>{const files=[...$('wiFiles').files];if(!files.length)throw Error('Select screenshots first.');if(files.length+rows.filter(r=>!['saved','existing','shipped','duplicate'].includes(classification(r))).length>50)throw Error('Maximum 50 unsaved screenshots per batch.');for(const f of files){if(!f.type.startsWith('image/')||f.size>15*1024*1024)throw Error('Use image files under 15 MB each.');}
  
  for(let i=0;i<files.length;i++){const r=makeRow(files[i]);rows.push(r);$('wiProgress').textContent='Reading '+(i+1)+' / '+files.length;await read(r);render();}
- $('wiProgress').textContent='Reading complete. Review each match.';$('wiFiles').value='';
+ $('wiProgress').textContent=summary('Reading complete. Review matches:');$('wiFiles').value='';
  });
- $('wiManual').onclick=()=>{if(rows.filter(r=>r.state!=='saved').length>=50)return TF.toast('Maximum 50 unsaved rows',true);rows.push(makeRow());render();};
- $('wiRows').addEventListener('input',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;const f=e.target.dataset.field;if(f==='name'||f==='booking'){r[f]=e.target.value;r.choice='';r.selected=false;r.candidates=[];r.message='Search again after editing.';const root=e.target.closest('[data-wi-row]');root.querySelector('[data-field=choice]').innerHTML='<option value="">Search again</option>';root.querySelector('[data-field=selected]').checked=false;root.querySelector('[data-field=selected]').disabled=true;root.querySelector('[data-act=confirm]').disabled=true;counts();}});
- $('wiRows').addEventListener('change',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;if(e.target.dataset.field==='choice'){r.choice=e.target.value;r.selected=false;render();}if(e.target.dataset.field==='selected'){r.selected=e.target.checked;}});
+ $('wiManual').onclick=()=>{if(rows.filter(r=>!['saved','existing','shipped','duplicate'].includes(classification(r))).length>=50)return TF.toast('Maximum 50 unsaved rows',true);rows.push(makeRow());render();};
+ $('wiRows').addEventListener('input',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;const f=e.target.dataset.field;if(f==='name'||f==='booking'){r[f]=e.target.value;r.choice='';r.selected=false;r.candidates=[];r.failed=false;r.message='Search again after editing.';const root=e.target.closest('[data-wi-row]');root.querySelector('[data-field=choice]').innerHTML='<option value="">Search again</option>';const cb=root.querySelector('[data-field=selected]'),btn=root.querySelector('[data-act=confirm]');if(cb){cb.checked=false;cb.disabled=true;}if(btn)btn.disabled=true;counts();}});
+ $('wiRows').addEventListener('change',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;if(e.target.dataset.field==='choice'){r.choice=e.target.value;r.selected=false;r.failed=false;render();}if(e.target.dataset.field==='selected'){r.selected=e.target.checked&&ready(r);counts();}});
  $('wiRows').addEventListener('click',e=>{const b=e.target.closest('[data-act]');const r=rows.find(x=>x.id===Number(b?.closest('[data-wi-row]')?.dataset.wiRow));if(!b||!r||busy)return;const a=b.dataset.act;if(a==='remove'){if(r.url)URL.revokeObjectURL(r.url);rows=rows.filter(x=>x!==r);render();}if(a==='search')run(()=>search(r));if(a==='retry')run(async()=>{r.name='';r.booking='';r.destination='';r.choice='';r.selected=false;r.candidates=[];await read(r);});if(a==='confirm')run(()=>confirmRows([r]));});
- $('wiBatch').onclick=()=>run(()=>confirmRows(rows.filter(r=>r.selected)));
+ $('wiSelectAll').onclick=()=>{for(const r of rows)r.selected=ready(r);render();};
+ $('wiSelectNone').onclick=()=>{for(const r of rows)r.selected=false;render();};
+ $('wiBatch').onclick=()=>run(()=>confirmRows(rows.filter(r=>r.selected&&ready(r))));
  window.addEventListener('pagehide',()=>{for(const r of rows)if(r.url)URL.revokeObjectURL(r.url);worker?.terminate();});
  render();
 }).catch(e=>TF.fail(e,'AI Waybill Intake unavailable'));
