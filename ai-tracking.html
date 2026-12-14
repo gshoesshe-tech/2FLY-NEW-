@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Tracking Intake | 2FLY</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./ai-tracking-intake.js"></script>
+</head>
+<body data-page="ai-tracking" data-required-role="team" data-required-permission="update_tracking">
+  <div id="toast" class="toast"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <div class="logo small">2F</div>
+        <div>
+          <strong>2FLY Daily Ops</strong>
+          <span>Orders • Tracking</span>
+        </div>
+      </div>
+      <nav></nav>
+      <div class="side-user">
+        <span id="userEmail">—</span>
+        <strong id="userRole">—</strong>
+        <button id="logoutBtn" class="btn ghost">Log out</button>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <header class="topbar">
+        <div>
+          <h2>AI Tracking Intake</h2>
+          <p>Reconcile existing courier shipments from screenshots.</p>
+        </div>
+        <div class="top-actions">
+          <button id="refreshBtn" class="btn">Refresh</button>
+        </div>
+      </header>
+
+      <main class="page">
+<article class="card"><div class="card-head"><div><h3>AI Tracking Intake</h3><p>Upload J&T order history screenshots, including multiple shipment cards in one image. Review the exact AWB, customer and actual courier status.</p></div><a class="btn" href="./waybill.html">Tracking Monitor</a></div><div class="card-body">
+<div class="form-grid cols-2"><label>J&T account (optional)<select id="tiAccount"><option value="">Unknown / keep existing account</option></select></label><label>J&T screenshots (up to 50 images)<input type="file" id="tiFiles" accept="image/*" multiple></label></div>
+<div class="waybill-inline-actions"><button class="btn primary" id="tiRead">Read Tracking Screenshots</button><button class="btn" id="tiManual">Add Manually</button><a class="btn" href="./shipment-followups.html">Shipment Follow-ups</a></div><p class="muted">A tracking number alone is not proof of pickup. Confirm only actual In Transit or Delivered courier results. The system completes missing shipment stages without marking the customer as notified. Payment, stock and holds still apply.</p><p id="tiProgress" role="status"></p></div></article>
+<section class="kpi-grid four"><article class="kpi"><span>Shipments detected</span><strong id="tiTotal">0</strong></article><article class="kpi"><span>Ready to update</span><strong id="tiReady">0</strong></article><article class="kpi"><span>Already recorded</span><strong id="tiExisting">0</strong></article><article class="kpi"><span>Duplicates skipped</span><strong id="tiDuplicates">0</strong></article><article class="kpi"><span>Needs review</span><strong id="tiReview">0</strong></article><article class="kpi"><span>Newly updated</span><strong id="tiDone">0</strong></article></section>
+<article class="card"><div class="card-head"><div><h3>Review tracking matches</h3><p>Confirm the actual recipient, destination and parcel. Multiple matching orders require manual selection.</p></div></div><div class="card-body"><div class="waybill-inline-actions"><button class="btn" id="tiAll">Select All Ready</button><button class="btn" id="tiNone">Clear Selection</button><button class="btn primary" id="tiConfirm" disabled>Confirm 0 Selected</button></div><p class="muted">Confirmation records the courier evidence and updates eligible parcels to Shipped; it never auto-marks Delivered or sends a message.</p></div><div class="card-body" id="tiRows"><p>No tracking screenshots read yet.</p></div></article>
+</main>
+    </section>
+  </div>
+</body>
+</html>
