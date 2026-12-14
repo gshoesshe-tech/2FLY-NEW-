@@ -93,33 +93,33 @@ async function read(r){
  }catch(e){r.message='Image read incomplete: '+(e.message||e)+'. Enter details manually or retry.';}
  finally{bm?.close?.();}
 }
-async function run(fn){if(busy)return;busy=true;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount','wiAttest'])$(id).disabled=true;render();try{await fn();}catch(e){TF.fail(e,'AI Waybill Intake');}finally{busy=false;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount','wiAttest'])$(id).disabled=false;render();}}
+async function run(fn){if(busy)return;busy=true;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount'])$(id).disabled=true;render();try{await fn();}catch(e){TF.fail(e,'AI Waybill Intake');}finally{busy=false;for(const id of ['wiRead','wiManual','wiBatch','wiFiles','wiAccount'])$(id).disabled=false;render();}}
 async function confirmRows(list){
  const account=$('wiAccount').value;
  if(!accounts.some(a=>a.id===account&&a.active))throw Error('Select the actual J&T booking account.');
- if(!$('wiAttest').checked)throw Error('Confirm physical packing and actual waybill creation first.');
+
  if(!list.length)throw Error('Select reviewed waybills first.');
  if(list.some(r=>!ready(r)||duplicates(r)))throw Error('Resolve invalid or duplicate booking rows before confirmation.');
- if(!confirm('Confirm '+list.length+' reviewed waybill(s) for '+accounts.find(a=>a.id===account).label+'? Pickup will not be confirmed.'))return;
+ // The explicit Confirm Waybill button is the staff's attestation of packing and booking.
  for(const r of list){const c=chosen(r);r.state='saving';r.message='Saving…';render();try{
  const result=await rpc('ai_waybill_confirm_v1',{p_order_id:c.order_id,p_shipment_id:c.shipment_id,p_account:account,p_booking:r.booking,p_attest:true});
  r.state='saved';r.selected=false;r.message=result.already_recorded?'Already recorded — no packing steps repeated.':'Waybill saved — awaiting pickup.';
  }catch(e){r.state='review';r.selected=false;r.message='Not saved: '+(e.message||e);}}
- $('wiAttest').checked=false;$('wiProgress').textContent='Confirmation complete. Review any failed rows.';
+ $('wiProgress').textContent='Confirmation complete. Review any failed rows.';
 }
 TF.ready.then(async()=>{
  accounts=await rpc('shipment_followup_accounts_v1')||[];
  $('wiAccount').innerHTML='<option value="">Select actual booking account</option>'+accounts.filter(a=>a.active).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label)+'</option>').join('');
- $('wiAccount').onchange=()=>{$('wiAttest').checked=false;rows.forEach(r=>r.selected=false);render();};
+ $('wiAccount').onchange=()=>{rows.forEach(r=>r.selected=false);render();};
  $('wiRead').onclick=()=>run(async()=>{const files=[...$('wiFiles').files];if(!files.length)throw Error('Select screenshots first.');if(files.length+rows.filter(r=>r.state!=='saved').length>50)throw Error('Maximum 50 unsaved screenshots per batch.');for(const f of files){if(!f.type.startsWith('image/')||f.size>15*1024*1024)throw Error('Use image files under 15 MB each.');}
- $('wiAttest').checked=false;
+ 
  for(let i=0;i<files.length;i++){const r=makeRow(files[i]);rows.push(r);$('wiProgress').textContent='Reading '+(i+1)+' / '+files.length;await read(r);render();}
  $('wiProgress').textContent='Reading complete. Review each match.';$('wiFiles').value='';
  });
- $('wiManual').onclick=()=>{if(rows.filter(r=>r.state!=='saved').length>=50)return TF.toast('Maximum 50 unsaved rows',true);rows.push(makeRow());$('wiAttest').checked=false;render();};
- $('wiRows').addEventListener('input',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;const f=e.target.dataset.field;if(f==='name'||f==='booking'){r[f]=e.target.value;r.choice='';r.selected=false;r.candidates=[];r.message='Search again after editing.';$('wiAttest').checked=false;const root=e.target.closest('[data-wi-row]');root.querySelector('[data-field=choice]').innerHTML='<option value="">Search again</option>';root.querySelector('[data-field=selected]').checked=false;root.querySelector('[data-field=selected]').disabled=true;root.querySelector('[data-act=confirm]').disabled=true;counts();}});
- $('wiRows').addEventListener('change',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;if(e.target.dataset.field==='choice'){r.choice=e.target.value;r.selected=false;$('wiAttest').checked=false;render();}if(e.target.dataset.field==='selected'){r.selected=e.target.checked;}});
- $('wiRows').addEventListener('click',e=>{const b=e.target.closest('[data-act]');const r=rows.find(x=>x.id===Number(b?.closest('[data-wi-row]')?.dataset.wiRow));if(!b||!r||busy)return;const a=b.dataset.act;if(a==='remove'){if(r.url)URL.revokeObjectURL(r.url);rows=rows.filter(x=>x!==r);$('wiAttest').checked=false;render();}if(a==='search')run(()=>search(r));if(a==='retry')run(async()=>{r.name='';r.booking='';r.destination='';r.choice='';r.selected=false;r.candidates=[];$('wiAttest').checked=false;await read(r);});if(a==='confirm')run(()=>confirmRows([r]));});
+ $('wiManual').onclick=()=>{if(rows.filter(r=>r.state!=='saved').length>=50)return TF.toast('Maximum 50 unsaved rows',true);rows.push(makeRow());render();};
+ $('wiRows').addEventListener('input',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;const f=e.target.dataset.field;if(f==='name'||f==='booking'){r[f]=e.target.value;r.choice='';r.selected=false;r.candidates=[];r.message='Search again after editing.';const root=e.target.closest('[data-wi-row]');root.querySelector('[data-field=choice]').innerHTML='<option value="">Search again</option>';root.querySelector('[data-field=selected]').checked=false;root.querySelector('[data-field=selected]').disabled=true;root.querySelector('[data-act=confirm]').disabled=true;counts();}});
+ $('wiRows').addEventListener('change',e=>{const r=rows.find(x=>x.id===Number(e.target.closest('[data-wi-row]')?.dataset.wiRow));if(!r||busy)return;if(e.target.dataset.field==='choice'){r.choice=e.target.value;r.selected=false;render();}if(e.target.dataset.field==='selected'){r.selected=e.target.checked;}});
+ $('wiRows').addEventListener('click',e=>{const b=e.target.closest('[data-act]');const r=rows.find(x=>x.id===Number(b?.closest('[data-wi-row]')?.dataset.wiRow));if(!b||!r||busy)return;const a=b.dataset.act;if(a==='remove'){if(r.url)URL.revokeObjectURL(r.url);rows=rows.filter(x=>x!==r);render();}if(a==='search')run(()=>search(r));if(a==='retry')run(async()=>{r.name='';r.booking='';r.destination='';r.choice='';r.selected=false;r.candidates=[];await read(r);});if(a==='confirm')run(()=>confirmRows([r]));});
  $('wiBatch').onclick=()=>run(()=>confirmRows(rows.filter(r=>r.selected)));
  window.addEventListener('pagehide',()=>{for(const r of rows)if(r.url)URL.revokeObjectURL(r.url);worker?.terminate();});
  render();
