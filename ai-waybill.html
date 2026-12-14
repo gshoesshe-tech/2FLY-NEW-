@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Waybill Intake | 2FLY</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script defer src="./common.js"></script>
+  <script defer src="./ai-waybill-intake.js"></script>
+</head>
+<body data-page="ai-waybill" data-required-role="team" data-required-permission="update_tracking">
+  <div id="toast" class="toast"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <div class="logo small">2F</div>
+        <div>
+          <strong>2FLY Daily Ops</strong>
+          <span>Orders • Tracking</span>
+        </div>
+      </div>
+      <nav></nav>
+      <div class="side-user">
+        <span id="userEmail">—</span>
+        <strong id="userRole">—</strong>
+        <button id="logoutBtn" class="btn ghost">Log out</button>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <header class="topbar">
+        <div>
+          <h2>AI Waybill Intake</h2>
+          <p>Read booking screenshots and confirm the correct parcel.</p>
+        </div>
+        <div class="top-actions">
+          <button id="refreshBtn" class="btn">Refresh</button>
+        </div>
+      </header>
+
+      <main class="page">
+<article class="card"><div class="card-head"><div><h3>AI Waybill Intake</h3><p>Upload J&T booking screenshots in batches. Review the recipient, exact booking barcode and matching order before confirming.</p></div><a class="btn" href="./shipment-followups.html">Shipment Follow-ups</a></div><div class="card-body">
+<div class="form-grid cols-2"><label>J&T booking account<select id="wiAccount"><option value="">Select account</option></select></label><label>Waybill screenshots (up to 50 per batch)<input type="file" id="wiFiles" accept="image/*" multiple></label></div>
+<div class="waybill-inline-actions"><button class="btn primary" id="wiRead">Read Screenshots</button><button class="btn" id="wiManual">Add Manually</button><a class="btn" href="./shipment-followups.html">Manage Accounts</a></div>
+<p class="muted">Images are read locally in your browser. Only reviewed booking details are saved. Booking barcodes are not tracking numbers. No automatic pickup or payment confirmation.</p><div id="wiProgress" role="status"></div>
+</div></article>
+<section class="kpi-grid four"><article class="kpi"><span>Batch rows</span><strong id="wiTotal">0</strong></article><article class="kpi"><span>Ready for review</span><strong id="wiReady">0</strong></article><article class="kpi"><span>Needs attention</span><strong id="wiReview">0</strong></article><article class="kpi"><span>Saved</span><strong id="wiDone">0</strong></article></section>
+<article class="card"><div class="card-head"><div><h3>Review and confirm</h3><p>Choose the actual order and parcel, then attest that physical packing and booking are complete.</p></div></div><div class="card-body"><label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" id="wiAttest">I confirm that all selected parcels are physically packed and their waybills have actually been created in the selected account.</label><button class="btn primary" id="wiBatch">Confirm Selected Waybills</button></div><div class="card-body" id="wiRows"><p>No screenshots read yet.</p></div></article>
+</main>
+    </section>
+  </div>
+</body>
+</html>
