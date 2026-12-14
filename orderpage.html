@@ -12,7 +12,7 @@
 <script defer="" src="./common.js"></script>
 <script defer="" src="./dispatch-proof.js"></script>
 <script defer="" src="./app.js"></script>
-<style>.record-hidden{display:none!important}</style></head>
+<style>.record-hidden{display:none!important}.order-workflow-tabs[aria-label="Order operation"]{grid-template-columns:max-content max-content max-content!important}</style></head>
 <body data-page="orders" data-required-role="team">
 <div class="toast" id="toast"></div>
 <div class="app-shell">
@@ -25,7 +25,7 @@
 <header class="topbar"><div><h2>Orders</h2><p>Search, filter, and update customer orders.</p></div><div class="top-actions"><a class="btn perm-update-tracking" href="./waybill.html">Tracking Monitor</a><a class="btn primary perm-create-orders" href="./new-order.html" id="newOrderBtn">New Order</a><button class="btn" id="refreshBtn">Refresh</button></div></header>
 <main class="page"><div class="page-guide compact-guide"><strong>Orders = records.</strong> See the current status, use the next-action button, or open the order for complete details.</div>
 
-<div class="order-workflow-tabs" aria-label="Order operation"><a class="btn order-workflow-tab" data-order-scope="new" href="./orderpage.html?scope=new">Orders</a><a class="btn order-workflow-tab" data-order-scope="old" href="./orderpage.html">Old Orders</a><a class="btn perm-edit-orders" href="./notebook.html">Notebook records</a></div>
+<div class="order-workflow-tabs" aria-label="Order operation"><a class="btn order-workflow-tab" data-order-scope="old" href="./orderpage.html">Orders</a><a class="btn order-workflow-tab" data-order-scope="new" href="./orderpage.html?scope=new">Orders New Operation</a><a class="btn perm-edit-orders" href="./notebook.html">Notebook records</a></div>
 <div class="order-workflow-tabs">
   <button class="order-workflow-tab active" type="button" data-order-workflow="all">Active Orders <span id="ordersTabAll">—</span></button>
   <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">—</span></button>

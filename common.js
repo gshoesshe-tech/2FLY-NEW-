@@ -213,7 +213,8 @@
       ['product-sales', './product-sales.html', 'Product Sales', can('view_daily_summary') || isManagement()],
       ['new-order', './new-order.html', 'New Order', can('create_orders')],
       ['ai-orders', './ai-orders.html', 'AI Order Intake', can('create_orders')],
-      ['orders', './orderpage.html?scope=new', 'Orders', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
+      ['orders', './orderpage.html', 'Orders', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
+      ['orders-new', './orderpage.html?scope=new', 'Orders New Operation', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
       ['payments', './payments.html', 'Payment Verification', can('confirm_payments') || isManagement()],
       ['waybill', './waybill.html', 'Tracking Monitor', can('update_tracking') || isManagement()],
       ['todo', './todo.html', 'To Do', true],
@@ -335,7 +336,7 @@
   function buildMobileShell() {
     if (document.querySelector('.mobile-app-header')) return;
 
-    const active = document.body.dataset.page || '';
+    const active = document.body.dataset.page==="orders" && new URLSearchParams(location.search).get("scope")==="new" ? "orders-new" : document.body.dataset.page || '';
     const homeHref = defaultLandingPage();
     const canOrders = can('update_tracking') || can('create_orders') || can('edit_orders') || can('confirm_payments');
     const canPacking = can('edit_orders') || isManagement();
@@ -353,18 +354,21 @@
 
     const items = [
       ['home',homeHref,'⌂','Home',true],
-      ['orders','./orderpage.html?scope=new','▤','Orders',canOrders],
+      ['orders','./orderpage.html','▤','Orders',canOrders],
+      ['orders-new','./orderpage.html?scope=new','▤','Orders<br>New Operation',canOrders],
       ['waybill','./waybill.html','▱','Tracking',canShipment],
     ].filter(item=>item[4]);
 
     const bottom = document.createElement('nav');
     bottom.className='mobile-bottom-nav';
     bottom.innerHTML=items.map(([key,href,icon,label])=>`
-      <a href="${href}" class="${active===key || (key==='home' && !['orders','packing','waybill'].includes(active) && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
+      <a href="${href}" class="${active===key || (key==='home' && !['orders','orders-new','packing','waybill'].includes(active) && ((homeHref.includes('dashboard')&&active==='dashboard')||(homeHref.includes('new-order')&&active==='new-order')||(homeHref.includes('tracking')&&active==='tracking')||(homeHref.includes('daily')&&active==='daily')||(homeHref.includes('todo')&&active==='todo'))) ? 'active':''}">
         <span>${icon}</span><small>${label}</small>
       </a>`).join('')+`
       <button type="button" data-mobile-more><span>☰</span><small>More</small></button>`;
     bottom.style.setProperty('grid-template-columns','repeat('+(items.length+1)+',1fr)','important');
+    const currentLabel=bottom.querySelector('a[href="./orderpage.html?scope=new"] small');
+    if(currentLabel)currentLabel.style.cssText='white-space:normal;line-height:1.1;text-align:center';
     document.body.appendChild(bottom);
 
     const sheet=document.createElement('div');
@@ -399,7 +403,7 @@
     if(!topbar) return;
     const banner=document.createElement('div');
     banner.className='ops-scope-banner';
-    banner.innerHTML=`<div><span class="ops-scope-pill">NEW OPERATION</span><strong>Clean queue</strong><small>Orders encoded from Dec 8, 2026 onward. Older orders stay in Old Orders for manual updates.</small></div><a href="./orderpage.html">Old Orders</a>`;
+    banner.innerHTML=`<div><span class="ops-scope-pill">NEW OPERATION</span><strong>Clean queue</strong><small>Orders encoded from Dec 8, 2026 onward. Older orders stay in Orders for manual updates.</small></div><a href="./orderpage.html">Orders</a>`;
     topbar.insertAdjacentElement('afterend',banner);
   }
 
@@ -409,7 +413,7 @@
     if (!['orders','waybill'].includes(document.body.dataset.page)) buildOpsScopeBanner();
     if ($('userEmail')) $('userEmail').textContent = state.profile.full_name || state.profile.email || state.session.user.email || '—';
     if ($('userRole')) $('userRole').textContent = String(state.role).toUpperCase();
-    const active = document.body.dataset.page;
+    const active = document.body.dataset.page==="orders" && new URLSearchParams(location.search).get("scope")==="new" ? "orders-new" : document.body.dataset.page;
     document.querySelectorAll('[data-nav]').forEach((link) => link.classList.toggle('active', link.dataset.nav === active));
     if ($('logoutBtn')) $('logoutBtn').addEventListener('click', async () => {
       await state.supa.auth.signOut();

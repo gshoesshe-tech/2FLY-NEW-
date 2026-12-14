@@ -1975,9 +1975,9 @@ Thank you for ordering!`
   TF.ready.then(async () => {
     fillBase();
     if(isListPage()){
-      document.querySelector('.topbar h2').textContent=newOperation?'Orders':'Old Orders';
-      document.title=(newOperation?'Orders':'Old Orders')+' | 2FLY Daily Ops';
-      document.querySelector('.page-guide').textContent=newOperation?'List in notebook → Start packing → Mark packed → Create waybill → Await tracking.':'Old orders encoded before Dec 8, 2026. Continue your original manual workflow here.';
+      document.querySelector('.topbar h2').textContent=newOperation?'Orders New Operation':'Orders';
+      document.title=(newOperation?'Orders New Operation':'Orders')+' | 2FLY Daily Ops';
+      document.querySelector('.page-guide').textContent=newOperation?'From Dec 8, 2026 · List in notebook → Start packing → Mark packed → Create waybill → Await tracking.':'Old orders encoded before Dec 8, 2026. Continue your original manual workflow here.';
       document.querySelector('.orders-workflow-kpis')?.classList.toggle('hidden',!newOperation);
       document.querySelectorAll('[data-order-scope]').forEach(a=>a.classList.toggle('active',a.dataset.orderScope===(newOperation?'new':'old')));
     }
