@@ -23,7 +23,7 @@
         <h2>Shipment Management <span class="shipment-jnt-pill">J&amp;T Workflow</span></h2>
         <p>Manage J&amp;T shipments from waybill creation to pickup, tracking, and invoicing.</p>
       </div>
-      <div class="top-actions"><button id="refreshBtn" class="btn">Refresh</button></div>
+      <div class="top-actions"><a class="btn" href="./shipment-followups.html">Shipment Follow-ups</a><button id="refreshBtn" class="btn">Refresh</button></div>
     </header>
 
     <main class="page">
@@ -66,7 +66,7 @@
       <article class="card">
         <div class="card-head">
           <div><h3>Shipment Queue</h3><p id="shipmentResultCount">Loading…</p></div>
-          <div class="shipment-bulk-actions">
+          <div class="shipment-bulk-actions"><label>Booking account for waybill actions<select id="shipmentBookingAccount"><option value="">Select account</option></select></label>
             <button id="bulkWaybillBtn" class="btn small" type="button">Mark Waybill Created</button>
             <button id="bulkPickupBtn" class="btn small" type="button">Confirm Pickup</button>
             <button id="bulkTrackingBtn" class="btn small" type="button">Save Selected Tracking</button>
