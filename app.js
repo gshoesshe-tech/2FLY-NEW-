@@ -922,7 +922,7 @@
       if(statusFilter!=='all'){
         const parcels=fulfillmentShipmentsByOrder.get(order.id)||[];
         const stages={
-          unlisted:!isListedForPacking(order)&&['draft','payment_review','confirmed','ready_to_pack'].includes(order.status),
+          unlisted:isUnlisted(order),
           listed:isListedForPacking(order)&&['draft','payment_review','confirmed','ready_to_pack'].includes(order.status),
           needs_waybill:parcels.some(p=>p.status==='needs_waybill'),
           awaiting_tracking:parcels.some(p=>['awaiting_pickup','awaiting_tracking'].includes(p.status)),
@@ -999,6 +999,10 @@
     return Boolean(fulfillmentState(order)?.listed_at);
   }
 
+  function isUnlisted(order) {
+    return ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status) && !isListedForPacking(order);
+  }
+
   function shipmentForOrder(order) {
     return (fulfillmentShipmentsByOrder.get(order.id) || []).sort((a,b)=>a.parcel_number-b.parcel_number)[0] || null;
   }
@@ -1007,6 +1011,7 @@
     if(closed(order))return TF.statusPill(order.status);
     if (isOldOrder(order)) return simpleStatusPill(order);
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
+    if (isUnlisted(order)) return '<span class="workflow-status waiting-payment">Not Listed</span>';
     if (order.status === 'packing') return '<span class="workflow-status packing">Packing</span>';
     if(order.status==='shipped'&&isJnt(order)&&order.tracking_number)return '<span class="workflow-status ready">Tracking Available</span>';
     if(order.status==='ready_to_ship'&&isJnt(order)&&(fulfillmentShipmentsByOrder.get(order.id)||[]).some(p=>['awaiting_pickup','awaiting_tracking'].includes(p.status)))return '<span class="workflow-status packed">Awaiting Tracking</span>';
@@ -1015,7 +1020,6 @@
       return '<span class="workflow-status waiting-payment">Listed · Waiting Payment</span>';
     }
     if (['confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order)) return '<span class="workflow-status ready">Ready to Pack</span>';
-    if (['confirmed','ready_to_pack'].includes(order.status)) return '<span class="workflow-status confirmed">Confirmed</span>';
     return simpleStatusPill(order);
   }
 
@@ -1529,7 +1533,7 @@ Thank you for ordering!`
     activeOrder = order;
     activeItems = summarizeStoredItems(itemsResult.data || []);
     TF.$('detailTitle').textContent = `${order.order_number} — ${order.customer_name}`;
-    TF.$('detailStatus').innerHTML = closed(order)?workflowStatusPill(order)+' · Read-only record':`${simpleStatusPill(order)} ${TF.num(order.pending_payment_count) > 0 ? TF.statusPill('submitted') : TF.statusPill(order.payment_status)}`;
+    TF.$('detailStatus').innerHTML = closed(order)?workflowStatusPill(order)+' · Read-only record':`${workflowStatusPill(order)} ${TF.num(order.pending_payment_count) > 0 ? TF.statusPill('submitted') : TF.statusPill(order.payment_status)}`;
     TF.$('detailCustomer').textContent = order.customer_name || '—';
     TF.$('detailPhone').textContent = order.phone || '—';
     TF.$('detailFacebook').innerHTML = order.facebook_profile ? `${TF.esc(order.facebook_profile)}<br>${facebookLink(order.facebook_profile, 'Open Facebook / Messenger')}` : '—';
