@@ -217,6 +217,8 @@
       ['orders-new', './orderpage.html?scope=new', 'Orders New Operation', can('create_orders') || can('edit_orders') || can('confirm_payments') || can('update_tracking') || isManagement()],
       ['payments', './payments.html', 'Payment Verification', can('confirm_payments') || isManagement()],
       ['waybill', './waybill.html', 'Tracking Monitor', can('update_tracking') || isManagement()],
+      ['shipment-followups', './shipment-followups.html', 'Shipment Follow-ups', can('update_tracking') || isManagement()],
+      ['ai-waybill', './ai-waybill.html', 'AI Waybill Intake', can('update_tracking') || isManagement()],
       ['todo', './todo.html', 'To Do', true],
       ['inventory', './inventory.html', 'Inventory', true],
       ['daily', './daily.html', 'Daily Summary', can('view_daily_summary')],
