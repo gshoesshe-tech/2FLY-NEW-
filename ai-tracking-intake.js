@@ -19,19 +19,19 @@ function courierStatus(text){
  if(/\bin\s*transit\b/i.test(t))return 'in_transit';
  return '';
 }
+// The name crop contains dark recipient text only; keep wrapped surnames even
+// when the first line already has several words (e.g. "Jethrode E.").
 function nameFromRight(text){
  const lines=String(text||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
- const nameLines=[];
+ const names=[];
  for(const line of lines){
   if(/\b(?:in\s*transit|delivered|AWB|review|goods|item name|estimated|pickup|sender|receiver|return|failed|cancelled)\b/i.test(line)||/\d/.test(line))continue;
   if(!/^[\p{L}][\p{L} .'-]{1,100}$/u.test(line))continue;
   if(/^[A-Z]+(?:-[A-Z]+)+$/.test(line))break;
-  nameLines.push(line);
-  if(nameLines.length===2)break;
+  names.push(line);
+  if(names.length===3)break;
  }
- if(!nameLines.length)return '';
- if(nameLines[0].split(/\s+/).length>=2)return nameLines[0];
- return nameLines.length===2?nameLines.join(' '):nameLines[0];
+ return names.join(' ');
 }
 function extractAnchors(data){
  const out=[];
@@ -112,14 +112,51 @@ async function loadWorker(){
  if(!window.Tesseract)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';s.onload=resolve;s.onerror=()=>reject(Error('OCR library unavailable'));document.head.append(s);});
  worker=await window.Tesseract.createWorker('eng');return worker;
 }
-async function crop(img,x,y,w,h){
+// LDPlayer captures sometimes show another window after a dark vertical toolbar.
+// Limit all recognition to the primary (left) J&T list, not the neighboring window.
+function panelRight(dark){
+ let start=-1;
+ const minRun=Math.max(3,Math.round(dark.length*.008));
+ for(let x=Math.floor(dark.length*.55);x<dark.length;x++){
+  if(dark[x]>=.72){if(start<0)start=x;if(x-start+1>=minRun)return start/dark.length;}
+  else start=-1;
+ }
+ return 1;
+}
+function primaryPanel(img){
+ const c=document.createElement('canvas'),iw=img.width||img.naturalWidth,ih=img.height||img.naturalHeight;
+ c.width=Math.min(640,iw);c.height=Math.min(320,ih);
+ const ctx=c.getContext('2d',{willReadFrequently:true});
+ if(!ctx)return 1;
+ ctx.drawImage(img,0,0,c.width,c.height);
+ const d=ctx.getImageData(0,0,c.width,c.height).data, dark=[];
+ for(let x=0;x<c.width;x++){let n=0;for(let y=0;y<c.height;y++){const j=(y*c.width+x)*4;if(Math.max(d[j],d[j+1],d[j+2])<105)n++;}dark.push(n/c.height);}
+ return panelRight(dark);
+}
+async function crop(img,x,y,w,h,darkText=false){
  const c=document.createElement('canvas'),iw=img.width||img.naturalWidth,ih=img.height||img.naturalHeight;
  const scale=Math.min(3,Math.max(1,1600/(iw*w)),2600/Math.max(iw*w,ih*h));
  c.width=Math.max(1,Math.ceil(iw*w*scale));c.height=Math.max(1,Math.ceil(ih*h*scale));
- const ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable');
+ const ctx=c.getContext('2d',{willReadFrequently:darkText});if(!ctx)throw Error('Canvas unavailable');
  ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,iw*x,ih*y,iw*w,ih*h,0,0,c.width,c.height);
+ if(darkText){
+  const frame=ctx.getImageData(0,0,c.width,c.height),d=frame.data;
+  // Recipient is dark; the gray destination is deliberately excluded from this pass.
+  for(let j=0;j<d.length;j+=4){const l=.299*d[j]+.587*d[j+1]+.114*d[j+2];const v=l<125?0:255;d[j]=d[j+1]=d[j+2]=v;}
+  ctx.putImageData(frame,0,0);
+ }
  const blob=await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error('Image conversion failed')),'image/png'));
  return {blob,width:c.width,height:c.height};
+}
+function cardRegions(anchor,anchors,full,panel){
+ const i=anchors.indexOf(anchor),next=anchors[i+1],prev=anchors[i-1];
+ const gap=next?next.y-anchor.y:prev?anchor.y-prev.y:Math.min(full.height-anchor.y,full.width*.57);
+ // The recipient starts below the AWB header, and can span two or three lines.
+ const cap=next?next.y-anchor.h:full.height;
+ const headerStart=Math.max(0,anchor.y-anchor.h*.8),headerEnd=Math.min(cap,anchor.y+anchor.h*2.0);
+ const nameStart=Math.max(headerEnd,anchor.y+gap*.12),nameEnd=Math.min(cap,anchor.y+Math.max(anchor.h*8,gap*.51));
+ const region=(x0,x1,y0,y1)=>({x:panel*x0,y:y0/full.height,w:panel*(x1-x0),h:Math.max(0,(y1-y0)/full.height)});
+ return {status:region(.65,.98,headerStart,headerEnd),recipient:region(.60,.98,nameStart,nameEnd)};
 }
 async function decode(file){if(typeof createImageBitmap==='function'){try{return await createImageBitmap(file);}catch{}}
  const url=URL.createObjectURL(file);try{return await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error('Image cannot be opened'));i.src=url;});}finally{URL.revokeObjectURL(url);}}
@@ -128,26 +165,29 @@ async function readFile(file){
  let img;const added=[];
  try{
  img=await decode(file);if((img.width||img.naturalWidth)*(img.height||img.naturalHeight)>40000000)throw Error('Image too large');
- const full=await crop(img,0,0,1,1),d=await recognize(full.blob,11,true);
- const anchors=extractAnchors(d),segments=textSegments(d.text),hits=awbs(d.text);
+ const panel=primaryPanel(img);
+ const full=await crop(img,0,0,panel,1),d=await recognize(full.blob,11,true);
+ const anchors=extractAnchors(d),hits=awbs(d.text);
  if(!hits.length&&!anchors.length){const r=rowFor(file);r.message='No exact AWB read. Enter it manually; do not guess.';rows.push(r);return;}
  const unique=[...new Set([...anchors.map(a=>a.awb),...hits])];
  for(const a of unique){
   const r=rowFor(file,a);rows.push(r);added.push(r);
   const anchor=anchors.find(x=>x.awb===a);
   if(anchor){
-   const i=anchors.indexOf(anchor),next=anchors[i+1],prev=anchors[i-1];
-   const gap=next?next.y-anchor.y:prev?anchor.y-prev.y:Math.min(full.height-anchor.y,full.height*.65);
-   const y=Math.max(0,(anchor.y-anchor.h*.7)/full.height),end=Math.min(1,(anchor.y+Math.max(anchor.h*5,gap*.54))/full.height);
-   if(end>y){
-    try{
-     const right=await crop(img,.52,y,.48,end-y),rd=await recognize(right.blob,6,false),txt=rd.text||'';
-     r.status=courierStatus(txt);
-     r.name=nameFromRight(txt);
-     const lines=txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-     r.destination=lines.find(s=>/^[A-Z]{3,}(?:[- ][A-Z]{2,})+$/.test(s)&&norm(s)!==norm(r.name)&&!courierStatus(s))||'';
-    }catch(e){r.message='Recipient crop could not be read. Review manually.';}
-   }
+   const regions=cardRegions(anchor,anchors,full,panel);
+   const capture=async(q,filtered=false)=>{if(q.h<=0)throw Error('Card cropped out');return (await crop(img,q.x,q.y,q.w,q.h,filtered)).blob;};
+   try{
+    const statusText=(await recognize(await capture(regions.status),7,false)).text||'';
+    r.status=courierStatus(statusText);
+   }catch(e){r.message='Courier status unreadable; check original screenshot.';}
+   try{
+    const nameText=(await recognize(await capture(regions.recipient,true),6,false)).text||'';
+    r.name=nameFromRight(nameText);
+    const rawText=(await recognize(await capture(regions.recipient),6,false)).text||'';
+    const lines=rawText.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+    const last=lines[lines.length-1]||'';
+    if(/^[\p{L}][\p{L} .'-]{2,100}$/u.test(last)&&!norm(r.name).includes(norm(last))&&last===last.toUpperCase())r.destination=last;
+   }catch(e){r.message='Recipient crop could not be read. Review manually.';}
   }
   // Without reliable region coordinates, status/name stay unknown; never attribute adjacent card text to this AWB.
   if(!r.name)r.message='Recipient needs manual review.';
