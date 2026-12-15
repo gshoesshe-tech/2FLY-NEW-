@@ -409,6 +409,43 @@
     topbar.insertAdjacentElement('afterend',banner);
   }
 
+  // Existing Dispatch bridge provides authenticated, linked packed-proof alerts.
+  function initDispatchAlerts() {
+    if(!(can('edit_orders')||can('update_tracking')||isManagement()))return;
+    const holder=document.querySelector('.top-actions');if(!holder)return;
+    const details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('div');
+    summary.className='btn';summary.textContent='Packed proof';list.className='card';list.style.cssText='max-height:280px;overflow:auto;min-width:240px;padding:10px;';
+    details.append(summary,list);holder.append(details);
+    let loading=false,previous=null;
+    async function refresh(){
+      if(loading||document.hidden)return;loading=true;
+      try{
+        const session=(await state.supa.auth.getSession()).data?.session;
+        if(!session)return;
+        const rows=new Map();let offset=0,more;
+        do{
+          const resp=await fetch('https://twofly-dispatch-photos.gshoeswho.workers.dev/integrated/bridge/packed-alerts?offset='+offset,{headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(10000)});
+          if(!resp.ok)throw Error('Dispatch alerts unavailable');
+          const d=await resp.json();
+          for(const o of d.orders||[])rows.set(o.id,o);
+          offset+=50;more=d.more;
+        }while(more&&offset<150);
+        summary.textContent='Packed proof · '+rows.size+(more?' (recent)':'');
+        const newly=[...rows.keys()].filter(id=>previous&&!previous.has(id));
+        if(newly.length){toast(newly.length+' new packed proof'+(newly.length===1?'':'s')+' — open Packed proof to review.');window.dispatchEvent(new CustomEvent('twofly:dispatch-proof',{detail:{ids:newly}}));}
+        previous=new Set(rows.keys());
+        list.replaceChildren();
+        if(!rows.size)list.textContent='No packed proof waiting for review.';
+        for(const o of rows.values()){const p=document.createElement('p'),a=document.createElement('a');a.href='./orderpage.html?open='+encodeURIComponent(o.id);a.textContent=o.order_number+' · '+o.customer_name+' — View proof';p.append(a);list.append(p);}
+        if(more){const p=document.createElement('p');p.textContent='Showing recent linked proofs; open Dispatch to review the remaining records.';list.append(p);}
+      }catch{summary.textContent='Packed proof · unavailable';list.textContent='Dispatch alerts could not be loaded. Try refreshing the page.';}finally{loading=false;}
+    }
+    details.addEventListener('toggle',()=>{if(details.open)refresh();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+    window.addEventListener('twofly:refresh',refresh);
+    refresh();setInterval(refresh,60000);
+  }
+
   function initShell() {
     buildNavigation();
     buildMobileShell();
@@ -423,6 +460,7 @@
     });
     if ($('refreshBtn')) $('refreshBtn').addEventListener('click', () => window.dispatchEvent(new CustomEvent('twofly:refresh')));
     applyPermissionVisibility();
+    initDispatchAlerts();
   }
 
   async function init() {

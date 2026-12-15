@@ -4,6 +4,23 @@
   const isClosedReceipt = p=>['cancelled','refunded'].includes(p.orders?.status);
   const S = { orders: [], payments: [], allocations: [], attention: [], entered: [], shipped: [], delivered: [] };
 
+  let opsVersion=0;
+  async function loadOperationalSummary() {
+    const target=TF.$('opsStreamlineSummary'),date=TF.$('summaryDate').value||TF.today(),version=++opsVersion;
+    if(!target)return;
+    target.textContent='Loading operations summary…';
+    try{
+      const res=await TF.state.supa.rpc('ops_streamline_summary_v1',{p_date:date});
+      if(version!==opsVersion)return;
+      if(res.error)throw res.error;
+      const v=res.data||{},synced=Boolean(v.proof_sync_started);
+      const today=[['Orders encoded','encoded'],['Payments verified','verified'],['Orders packed','packed'],['Orders with Dispatch proof','dispatch_proof']];
+      const open=[['Payment submissions awaiting review','pending_payments','./payments.html'],['Paid & listed, waiting to start packing','packing','./packing.html'],['Packed, no synced Dispatch proof','packed_without_proof','./waybill.html'],['Late Input — unresolved (both tabs)','late','./orderpage.html?scope=new&workflow=late'],['Delayed — unresolved (both tabs)','delayed','./orderpage.html?scope=new&workflow=delayed']];
+      const val=(key)=>((key==='dispatch_proof'||key==='packed_without_proof')&&!synced)?'Not synced yet':Number(v[key]||0).toLocaleString();
+      target.innerHTML='<h4>Activity on '+TF.esc(TF.formatDate(date))+'</h4><div class="kpi-grid four">'+today.map(([label,key])=>'<article class="kpi"><span>'+TF.esc(label)+'</span><strong>'+TF.esc(val(key))+'</strong></article>').join('')+'</div><h4 style="margin-top:18px">Current open workload (today’s live queues)</h4><div class="summary-stack">'+open.map(([label,key,href])=>'<a class="summary-line" href="'+href+'"><span>'+TF.esc(label)+'</span><strong>'+TF.esc(val(key))+'</strong></a>').join('')+'</div><p class="muted">Counts are based on actual recorded events and current status. Dispatch figures cover synchronized proof only; historical uploads may still be syncing. Packing eligibility rules are unchanged.</p>';
+    }catch(error){if(version===opsVersion)target.textContent='Operations summary unavailable: '+(error.message||error);}
+  }
+
   function dayBounds(date) {
     return {
       start: `${date}T00:00:00+08:00`,
@@ -119,6 +136,7 @@
   }
 
   async function load() {
+    loadOperationalSummary();
     const date = TF.$('summaryDate').value || TF.today();
     const bounds = dayBounds(date);
     try {

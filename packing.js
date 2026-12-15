@@ -36,6 +36,9 @@
     return Boolean(listing.get(order.id)?.late_input);
   }
 
+  function isDelayed(order) { return Boolean(listing.get(order.id)?.delayed); }
+  function priority(order) { return (isDelayed(order)?2:0)+(isLateInput(order)?1:0); }
+
   function ageDays(order) {
     return TF.daysBetween(ageBase(order));
   }
@@ -79,6 +82,8 @@
       return true;
     });
     rows.sort((a, b) => {
+      const ranked=priority(b)-priority(a);
+      if(sort!=='newest'&&ranked)return ranked;
       const av = ageBase(a) || '';
       const bv = ageBase(b) || '';
       if (sort === 'newest') return bv.localeCompare(av) || String(b.created_at || '').localeCompare(String(a.created_at || ''));
@@ -145,7 +150,7 @@
         <strong>◇ ${TF.num(order.total_quantity).toLocaleString()} pcs</strong>
         <span>${TF.esc(ageLabel(order))}</span>
       </div>
-      ${isLateInput(order)?'<span class="packing-manual-flag">Late Input</span>':''}
+      ${isDelayed(order)?'<span class="packing-manual-flag">Delayed</span>':''}${isLateInput(order)?'<span class="packing-manual-flag">Late Input</span>':''}
       <div class="packing-card-actions">${actionHtml(order)}</div>
       <a class="packing-card-view" href="./orderpage.html?open=${encodeURIComponent(order.id)}">View order details</a>
     </article>`;
@@ -206,13 +211,23 @@
   }
 
   async function freshOrder(id) {
-    const result = await TF.state.supa
-      .from('v_current_ops_orders_v1')
-      .select('*')
-      .eq('id', id)
-      .single();
-    if (result.error) throw result.error;
-    return result.data;
+    const result=await TF.state.supa.rpc('list_orders_split_v1',{p_scope:'current',p_offset:0,p_limit:1,p_order_id:id});
+    if(result.error)throw result.error;
+    const fresh=result.data?.[0];
+    if(!fresh||fresh.ops_scope!=='current')throw Error('Order is no longer in New Operation');
+    return fresh;
+  }
+
+  async function refreshOne(id) {
+    try {
+      const [fresh, state, activity]=await Promise.all([freshOrder(id),TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason,late_input,late_input_reason,delayed,delayed_reason').eq('order_id',id).maybeSingle(),TF.state.supa.from('v_order_activity_v14').select('full_name,email,created_at').eq('order_id',id).eq('new_status','packing').order('created_at',{ascending:false}).limit(1)]);
+      if(state.error||activity.error)throw state.error||activity.error;
+      orders=orders.filter(o=>o.id!==id);
+      if(fresh.status==='packing'||['draft','payment_review'].includes(fresh.status)||(['confirmed','ready_to_pack'].includes(fresh.status)&&(!isPaid(fresh)||TF.num(fresh.shortage_quantity)<=0)))orders.push(fresh);
+      if(state.data)listing.set(id,state.data);else listing.delete(id);
+      const actor=activity.data?.[0];if(actor)packingOwners.set(id,{name:actor.full_name||actor.email||'Staff',at:actor.created_at});else packingOwners.delete(id);
+      refreshAssignedOptions();render();
+    } catch(error) { console.warn('Single-order refresh failed; refreshing queue',error);await load(); }
   }
 
   async function updateStatus(order, status, note) {
@@ -248,7 +263,7 @@
       const confirmed = await freshOrder(order.id);
       if (confirmed.status !== 'packing') throw new Error('Packing did not start. Refresh and try again.');
       TF.toast(`${order.order_number} is now being packed`);
-      await load();
+      await refreshOne(order.id);
     } finally {
       TF.setLoading(button, false);
     }
@@ -273,7 +288,7 @@
         if (parcelResult.error) throw parcelResult.error;
       }
       TF.toast(`${order.order_number} is Ready to Ship`);
-      await load();
+      await refreshOne(order.id);
     } finally {
       TF.setLoading(button, false);
     }
@@ -292,7 +307,7 @@
           const result = await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'list'});
           if (result.error) throw result.error;
           TF.toast('Listed for preparation');
-          await load();
+      await refreshOne(order.id);
         } finally { TF.setLoading(button,false); }
       }
       if (button.dataset.packingAction === 'start') await startPacking(order, button);
@@ -303,7 +318,7 @@
           const result=await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'release_hold'});
           if(result.error) throw result.error;
           TF.toast('Hold released');
-          await load();
+      await refreshOne(order.id);
         } finally { TF.setLoading(button,false); }
       }
     } catch (error) {
@@ -338,7 +353,7 @@
     );
     const nextListing = new Map();
     for(let i=0;i<orders.length;i+=100){
-      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason,late_input,late_input_reason').in('order_id',orders.slice(i,i+100).map(o=>o.id));
+      const result=await TF.state.supa.from('fulfillment_order_state_v2').select('order_id,listed_at,listed_name,on_hold,hold_reason,late_input,late_input_reason,delayed,delayed_reason').in('order_id',orders.slice(i,i+100).map(o=>o.id));
       if(result.error) throw result.error;
       for(const row of result.data||[]) nextListing.set(row.order_id,row);
     }

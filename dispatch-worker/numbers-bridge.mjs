@@ -15,6 +15,7 @@ export function createNumbersBridge({stmt, err, json, bodyJSON, hash, supaFetch}
           snapshot TEXT NOT NULL CHECK(json_valid(snapshot)), synced_at TEXT NOT NULL
         )`).run();
         await env.DB.prepare('CREATE INDEX IF NOT EXISTS numbers_orders_reference ON numbers_orders(order_number)').run();
+        await env.DB.prepare('CREATE TABLE IF NOT EXISTS numbers_proof_sync_v1 (record_id TEXT PRIMARY KEY, version INTEGER NOT NULL, synced_at TEXT NOT NULL)').run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS records_numbers_order
           ON records(json_extract(data,'$.numbers_order_id'))`).run();
         await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS records_numbers_shipment
@@ -196,6 +197,40 @@ export function createNumbersBridge({stmt, err, json, bodyJSON, hash, supaFetch}
     // Send metadata only. The same private R2 objects are read through /bridge/photo.
     return json({records:rows.results.map(r=>JSON.parse(r.data))});
   }
+  // Only server-verified attached parcel proof is forwarded. Never trust a browser-supplied flag.
+  async function syncProofs(env, recordId=null) {
+    const c=await config(env);
+    if(!c?.connected_at||!env.SUPABASE_URL||!env.SUPABASE_ANON_KEY)return;
+    const rows=await stmt(env,`SELECT r.id,r.data,r.version FROM records r
+      LEFT JOIN numbers_proof_sync_v1 done ON done.record_id=r.id
+      WHERE r.kind='shipped' AND json_extract(r.data,'$.numbers_order_id') IS NOT NULL
+      AND (? IS NULL OR r.id=?)
+      AND (done.record_id IS NULL OR done.version<r.version)
+      AND NOT EXISTS(SELECT 1 FROM records m WHERE m.kind='missing'
+        AND json_extract(m.data,'$.numbers_order_id')=json_extract(r.data,'$.numbers_order_id')
+        AND m.status<>'resolved')
+      AND EXISTS(SELECT 1 FROM json_each(r.data,'$.photos') p JOIN photos a ON a.path=json_extract(p.value,'$.path')
+        WHERE a.record_id=r.id AND a.state='attached' AND json_extract(p.value,'$.stage') IN ('original','parcel','waybill'))
+      ORDER BY r.created_at DESC,r.id LIMIT 20`,recordId,recordId).all();
+    for(const row of rows.results){
+      try{
+        const record=JSON.parse(row.data);
+        if(!idOK(record.numbers_order_id))continue;
+        const attached=await stmt(env,`SELECT json_extract(p.value,'$.at') AS proof_at,json_extract(p.value,'$.staff') AS staff
+          FROM records r,json_each(r.data,'$.photos') p JOIN photos a ON a.path=json_extract(p.value,'$.path')
+          WHERE r.id=? AND a.record_id=r.id AND a.state='attached' AND json_extract(p.value,'$.stage') IN ('original','parcel','waybill')
+          ORDER BY proof_at DESC LIMIT 1`,row.id).first();
+        if(!attached?.proof_at||!Number.isFinite(Date.parse(attached.proof_at)))continue;
+        const res=await fetch(String(env.SUPABASE_URL).replace(/\/$/,'')+'/rest/v1/rpc/dispatch_bridge_proof_v1',{
+          method:'POST',signal:AbortSignal.timeout(5000),
+          headers:{apikey:env.SUPABASE_ANON_KEY,Authorization:'Bearer '+env.SUPABASE_ANON_KEY,'Content-Type':'application/json','x-dispatch-key':c.secret},
+          body:JSON.stringify({p_order_id:record.numbers_order_id,p_record_id:row.id,p_proof_at:attached.proof_at,p_staff:String(attached.staff||record.staff||'Staff').slice(0,200)})
+        });
+        if(!res.ok){console.warn('Numbers proof sync failed',res.status);continue;}
+        await stmt(env,'INSERT INTO numbers_proof_sync_v1(record_id,version,synced_at) VALUES(?,?,?) ON CONFLICT(record_id) DO UPDATE SET version=max(version,excluded.version),synced_at=excluded.synced_at',row.id,row.version,at()).run();
+      }catch(e){console.warn('Numbers proof sync retry pending',String(e).slice(0,120));}
+    }
+  }
   async function photo(env,s,url) {
     await schema(env);
     const path=url.searchParams.get('path')||'';
@@ -209,5 +244,5 @@ export function createNumbersBridge({stmt, err, json, bodyJSON, hash, supaFetch}
     if (!obj) throw err('Photo is unavailable.',404);
     return new Response(obj.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
   }
-  return {schema,connect,status,search,link,prepareCreate,shipment,duplicate,packedAlerts,proofs,photo};
+  return {schema,connect,status,search,link,prepareCreate,shipment,duplicate,packedAlerts,proofs,photo,syncProofs};
 }
