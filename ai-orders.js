@@ -150,6 +150,8 @@
       facebook_profile: parsed.facebook_profile || '',
       notes: parsed.notes || '',
       order_date: TF.today(),
+      late_input: false,
+      delayed: false,
       fulfillment: '',
       shipping_fee: '',
       shipping_fee_source: '',
@@ -397,6 +399,7 @@
           '<div><span>Expected customer total</span><strong data-expected-total>' + TF.money(expected) + '</strong></div>' +
         '</div>' +
 
+        '<div class="notice info"><strong>Priority flags (optional)</strong><div style="display:flex;gap:20px;flex-wrap:wrap;margin:8px 0"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto" data-ai-field="late_input" data-id="' + record.id + '"' + (record.late_input ? ' checked' : '') + (record.saved ? ' disabled' : '') + '> Mark as Late Input</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto" data-ai-field="delayed" data-id="' + record.id + '"' + (record.delayed ? ' checked' : '') + (record.saved ? ' disabled' : '') + '> Mark as Delayed</label></div><small>Saved with this order. Select either or both if needed.</small></div>' +
         aiPaymentBoxHtml(record) +
 
         warningHtml + duplicatePaymentHtml + duplicateHtml +
@@ -598,10 +601,14 @@
         proof_storage_path:proofPath,
         notes:null
       };
-      result=await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:orderItems,p_payment:payment});
+      result=(record.late_input||record.delayed)
+        ? await TF.state.supa.rpc('create_intake_order_ops_v1',{p_order:order,p_items:orderItems,p_payment:payment,p_late:!!record.late_input,p_delayed:!!record.delayed})
+        : await TF.state.supa.rpc('create_order_with_payment_submission_v16',{p_order:order,p_items:orderItems,p_payment:payment});
       remainingPayments=activePayments.slice(1);
     }else{
-      result=await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:orderItems,p_payment:null,p_confirm_payment:false});
+      result=(record.late_input||record.delayed)
+        ? await TF.state.supa.rpc('create_intake_order_ops_v1',{p_order:order,p_items:orderItems,p_payment:null,p_late:!!record.late_input,p_delayed:!!record.delayed})
+        : await TF.state.supa.rpc('create_daily_order_v14',{p_order:order,p_items:orderItems,p_payment:null,p_confirm_payment:false});
     }
 
     if (result.error) throw result.error;
@@ -738,6 +745,11 @@
     if (!field || !id) return;
     const record = records.find((row) => row.id === id);
     if (!record || record.saved) return;
+
+    if (field === 'late_input' || field === 'delayed') {
+      record[field] = event.target.checked;
+      return;
+    }
 
     if (field === 'payment_enabled' || field === 'allow_duplicate') {
       record[field] = event.target.checked;

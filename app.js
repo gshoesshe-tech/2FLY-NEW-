@@ -757,11 +757,11 @@
   }
 
   function isLateInputOrder(order) {
-    return Boolean(fulfillmentState(order)?.late_input);
+    return order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.late_input);
   }
 
   function isDelayedOrder(order) {
-    return Boolean(fulfillmentState(order)?.delayed);
+    return order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.delayed);
   }
 
   function isHeldOrder(order) {
