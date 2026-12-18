@@ -149,7 +149,8 @@
       address: parsed.address || '',
       facebook_profile: parsed.facebook_profile || '',
       notes: parsed.notes || '',
-      order_date: TF.today(),
+      order_date: '',
+      order_date_override: false,
       late_input: false,
       delayed: false,
       fulfillment: '',
@@ -164,7 +165,8 @@
       base_errors: errors,
       payment_enabled: true,
       payment_method: 'gcash',
-      payment_date: TF.today(),
+      payment_date: '',
+      payment_date_manual: false,
       payment_amount: parsed.product_total || calculated,
       payment_amount_auto: true,
       payment_account_id: '',
@@ -183,7 +185,8 @@
       extra_payments: Array.from({length:4},()=>({
         payment_enabled:false,
         payment_method:'gcash',
-        payment_date:TF.today(),
+        payment_date:'',
+        payment_date_manual:false,
         payment_amount:0,
         payment_amount_auto:false,
         payment_account_id:'',
@@ -222,6 +225,32 @@
     return paymentSlots(record).filter(({state})=>state.payment_enabled);
   }
 
+  // Use the earliest active transfer instead of the upload date.
+  // Keep each transfer's actual payment date independent.
+  function validIsoDate(value){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value||'')) return false;
+    const [year,month,day]=value.split('-');
+    return dateToIso(year,month,day)===value;
+  }
+
+  function syncOrderDate(record){
+    if(record.saved || record.order_date_override) return;
+    const active=activePaymentSlots(record);
+    if(!active.length){
+      record.order_date=TF.today();
+      return;
+    }
+    const dates=active.map(({state})=>state.payment_date)
+      .filter(date=>validIsoDate(date)&&date<=TF.today()).sort();
+    record.order_date=dates[0]||'';
+  }
+
+  function orderDateHint(record){
+    if(!activePaymentSlots(record).length) return 'No payment entered. Use the actual order date.';
+    if(record.order_date_override) return 'Manual override. Receipt dates stay unchanged.';
+    return 'Automatically uses the earliest payment date. Edit the payment date below.';
+  }
+
   function enteredPaymentTotal(record){
     return activePaymentSlots(record).reduce((sum,{state})=>sum+TF.num(state.payment_amount),0);
   }
@@ -252,6 +281,7 @@
     if (!record.customer_name.trim()) list.push('Customer name is required.');
     if (!record.items.length) list.push('No valid categories were detected.');
     if (!record.fulfillment) list.push('Choose fulfillment.');
+    if (!validIsoDate(record.order_date)) list.push(record.order_date_override || !activePaymentSlots(record).length ? 'Enter a valid order date.' : 'Enter the payment date to set the order date.');
     if (record.fulfillment === 'jnt' && String(record.shipping_fee).trim() === '') list.push('Enter the J&T shipping fee.');
     if (record.shipping_review_message) list.push(record.shipping_review_message);
 
@@ -259,6 +289,7 @@
     for(const {slot,state:payment} of active){
       const prefix='Payment '+slot+': ';
       if (TF.num(payment.payment_amount) <= 0) list.push(prefix+'amount is required.');
+      if (!validIsoDate(payment.payment_date) || payment.payment_date > TF.today()) list.push(prefix+'enter the actual payment date from the receipt.');
       if (!payment.payment_account_id) list.push(prefix+'select the receiving account.');
       if (payment.ocr_status==='reading') list.push(prefix+'Wait for the screenshot reader to finish.');
       if (payment.payment_method === 'gcash' && !validPaymentReference(payment.payment_reference)) list.push(prefix+'Enter the exact payment reference from the receipt (GCash or bank transfer).');
@@ -314,7 +345,7 @@
             '<label>Amount sent<input type="number" min="0" step="0.01" data-ai-payment-field="payment_amount" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.num(shownAmount).toFixed(2)+'"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Reference number<input data-ai-payment-field="payment_reference" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_reference||'')+'" placeholder="Exact payment reference (GCash or bank)"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Receiving account<select data-ai-payment-field="payment_account_id" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'>'+accountOptions(payment.payment_account_id)+'</select></label>'+
-            '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||TF.today())+'"'+(record.saved?' disabled':'')+'></label>'+
+            '<label>Payment date<input type="date" data-ai-payment-field="payment_date" data-slot="'+slot+'" data-id="'+record.id+'" value="'+TF.esc(payment.payment_date||'')+'"'+(record.saved?' disabled':'')+'></label>'+
             '<label>Method<select data-ai-payment-field="payment_method" data-slot="'+slot+'" data-id="'+record.id+'"'+(record.saved?' disabled':'')+'><option value="gcash"'+(payment.payment_method==='gcash'?' selected':'')+'>GCash</option><option value="cash"'+(payment.payment_method==='cash'?' selected':'')+'>Cash</option><option value="bank"'+(payment.payment_method==='bank'?' selected':'')+'>Bank</option><option value="other"'+(payment.payment_method==='other'?' selected':'')+'>Other</option></select></label>'+
           '</div>'
         : '<p class="muted">Turn this slot on only when the customer has another separate payment.</p>')+
@@ -373,7 +404,9 @@
           '<label>Phone<input data-ai-field="phone" data-id="' + record.id + '" value="' + TF.esc(record.phone) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
           '<label class="span-2">Address<textarea data-ai-field="address" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '>' + TF.esc(record.address) + '</textarea></label>' +
           '<label class="span-2">Notes<textarea data-ai-field="notes" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '>' + TF.esc(record.notes) + '</textarea></label>' +
-          '<label>Order date<input type="date" data-ai-field="order_date" data-id="' + record.id + '" value="' + TF.esc(record.order_date) + '"' + (record.saved ? ' disabled' : '') + '></label>' +
+          '<div><label>Order date<input type="date" data-ai-field="order_date" data-id="' + record.id + '" value="' + TF.esc(record.order_date) + '"' + (record.saved || (activePaymentSlots(record).length && !record.order_date_override) ? ' disabled' : '') + '><small>' + TF.esc(orderDateHint(record)) + '</small></label>' +
+            (activePaymentSlots(record).length ? '<label style="display:flex;align-items:center;gap:8px;margin-top:6px"><input type="checkbox" style="width:auto" data-ai-field="order_date_override" data-id="' + record.id + '"' + (record.order_date_override ? ' checked' : '') + (record.saved ? ' disabled' : '') + '> Use a different order date</label>' : '') +
+          '</div>' +
           '<label>Fulfillment<select data-ai-field="fulfillment" data-id="' + record.id + '"' + (record.saved ? ' disabled' : '') + '>' +
             '<option value="">Choose fulfillment</option>' +
             '<option value="jnt"' + (record.fulfillment === 'jnt' ? ' selected' : '') + '>J&T</option>' +
@@ -414,6 +447,7 @@
   }
 
   function render() {
+    records.forEach(syncOrderDate);
     const modeNotice = TF.$('aiModeNotice');
     if (modeNotice) {
       modeNotice.className = 'notice ' + (SAFE_TEST ? 'info' : 'ok');
@@ -432,11 +466,14 @@
   }
 
   function refreshDerived(record) {
+    syncOrderDate(record);
     if (record.fulfillment !== 'jnt') record.shipping_fee = '0';
     const expected = expectedTotal(record);
     if (record.payment_amount_auto) record.payment_amount = expected;
     const card = document.querySelector('[data-card-id="' + record.id + '"]');
     if (card) {
+      const dateInput = card.querySelector('[data-ai-field="order_date"]');
+      if (dateInput && dateInput.disabled && !record.saved) dateInput.value = record.order_date;
       const total = card.querySelector('[data-expected-total]');
       if (total) total.textContent = TF.money(expected);
       const paymentAmountInput = card.querySelector('[data-ai-payment-field="payment_amount"][data-slot="1"]');
@@ -454,7 +491,7 @@
         issueBox.innerHTML = currentIssues.map((x) => '• ' + TF.esc(x)).join('<br>');
       }
       const saveButton = card.querySelector('[data-ai-save]');
-      if (saveButton) saveButton.disabled = record.saved || currentIssues.length > 0;
+      if (saveButton) saveButton.disabled = record.saved || SAFE_TEST || currentIssues.length > 0;
     }
     TF.$('aiReadyCount').textContent = records.filter((row) => !row.saved && issues(row).length === 0).length.toLocaleString();
     TF.$('aiReviewCount').textContent = records.filter((row) => !row.saved && issues(row).length > 0).length.toLocaleString();
@@ -527,7 +564,7 @@
       p_phone: record.phone.trim(),
       p_customer_name: record.customer_name.trim(),
       p_total_due: expectedTotal(record),
-      p_order_date: record.order_date || TF.today(),
+      p_order_date: record.order_date,
       p_form_fingerprint: fingerprint
     });
     if (result.error) throw result.error;
@@ -537,6 +574,7 @@
   async function saveRecord(record) {
     if (record.saved) return true;
     record.save_error = '';
+    syncOrderDate(record);
     const currentIssues = issues(record);
     if (currentIssues.length) {
       render();
@@ -573,7 +611,7 @@
       address: record.address.trim(),
       order_type: 'regular',
       fulfillment_method: record.fulfillment,
-      order_date: record.order_date || TF.today(),
+      order_date: record.order_date,
       expected_release_date: null,
       shipping_fee_due: record.fulfillment === 'jnt' ? TF.num(record.shipping_fee) : 0,
       actual_courier_cost: 0,
@@ -593,7 +631,7 @@
       const first=activePayments[0].state;
       const proofPath=await uploadProofFile(first.payment_proof);
       const payment={
-        payment_date:first.payment_date||TF.today(),
+        payment_date:first.payment_date,
         amount:first.payment_amount_auto?expectedTotal(record):TF.num(first.payment_amount),
         payment_method:first.payment_method,
         cash_account_id:first.payment_account_id,
@@ -622,7 +660,7 @@
         const proofPath=await uploadProofFile(payment.payment_proof);
         const extra=await TF.state.supa.rpc('submit_order_payment_v16',{
           p_order_id:record.saved_order_id,
-          p_payment_date:payment.payment_date||TF.today(),
+          p_payment_date:payment.payment_date,
           p_amount:TF.num(payment.payment_amount),
           p_payment_method:payment.payment_method,
           p_cash_account_id:payment.payment_account_id,
@@ -729,6 +767,7 @@
       }
 
       payment[paymentField]=event.target.value;
+      if(paymentField==='payment_date') payment.payment_date_manual=true;
       if(paymentField==='payment_amount'){
         payment.payment_amount_auto=false;
         recalculateShippingFromPayments(record);
@@ -745,6 +784,20 @@
     if (!field || !id) return;
     const record = records.find((row) => row.id === id);
     if (!record || record.saved) return;
+
+    if (field === 'order_date_override') {
+      record.order_date_override = event.target.checked;
+      render();
+      return;
+    }
+
+    if (field === 'order_date') {
+      if (activePaymentSlots(record).length && !record.order_date_override) return;
+      record.order_date_override = true;
+      record.order_date = event.target.value;
+      refreshDerived(record);
+      return;
+    }
 
     if (field === 'late_input' || field === 'delayed') {
       record[field] = event.target.checked;
@@ -883,20 +936,33 @@
   function dateToIso(year, month, day) {
     const y = Number(year), m = Number(month), d = Number(day);
     if (!y || !m || !d || y < 2020 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+    const check = new Date(Date.UTC(y, m-1, d));
+    if(check.getUTCFullYear()!==y || check.getUTCMonth()!==m-1 || check.getUTCDate()!==d) return '';
     return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
 
   function extractOcrDate(text) {
-    const months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12 };
-    let m = text.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2}),?\s+(20\d{2})\b/i);
-    if (m) return dateToIso(m[3], months[m[1].slice(0,4).toLowerCase()] || months[m[1].slice(0,3).toLowerCase()], m[2]);
-    m = text.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\b/);
-    if (m) {
-      const first = Number(m[1]), second = Number(m[2]);
-      if (first > 12) return dateToIso(m[3], second, first);
-      return dateToIso(m[3], first, second);
+    const months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 };
+    const month = '(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+    const candidates = new Set();
+    const add = (y,m,d) => {
+      const date = dateToIso(y,m,d);
+      if(date) candidates.add(date);
+    };
+    const input=String(text||'');
+    for(const m of input.matchAll(new RegExp('\\b'+month+'\\s+(\\d{1,2}),?\\s+(20\\d{2})\\b','gi'))) add(m[3],months[m[1].slice(0,3).toLowerCase()],m[2]);
+    for(const m of input.matchAll(new RegExp('\\b(\\d{1,2})\\s+'+month+',?\\s+(20\\d{2})\\b','gi'))) add(m[3],months[m[2].slice(0,3).toLowerCase()],m[1]);
+    for(const m of input.matchAll(/\b(20\d{2})[\/-](\d{1,2})[\/-](\d{1,2})\b/g)) add(m[1],m[2],m[3]);
+    if(!candidates.size){
+      for(const m of input.matchAll(/\b(\d{1,2})[\/-](\d{1,2})[\/-](20\d{2})\b/g)){
+        // Numeric dates may be month/day or day/month. Do not guess if both are valid.
+        add(m[3],m[1],m[2]);
+        add(m[3],m[2],m[1]);
+      }
     }
-    return '';
+    if(candidates.size!==1) return '';
+    const date=[...candidates][0];
+    return date<=TF.today()?date:'';
   }
 
   function extractOcrAccount(text) {
@@ -1194,10 +1260,13 @@
       await checkPaymentReferenceDuplicate(record,payment);
       if ((payment.duplicate_payment_refs||[]).length) detected.push('duplicate reference found');
     } else missing.push('reference — enter the exact reference printed on the receipt; no reference guessed');
+    if(payment.payment_proof!==file)return;
     if (paymentDate) {
-      payment.payment_date = paymentDate;
+      if (!payment.payment_date_manual) payment.payment_date = paymentDate;
       detected.push('date ' + paymentDate);
-    }
+      if (payment.payment_date_manual && payment.payment_date !== paymentDate) missing.push('date differs from the manually entered value');
+    } else missing.push('date — enter the receipt date if not already filled');
+    syncOrderDate(record);
     if (accountMatch.id) {
       payment.payment_account_id = accountMatch.id;
       const account = TF.state.accounts.find((row) => row.id === accountMatch.id);
@@ -1220,6 +1289,12 @@
     const payment=record?paymentState(record,slot):null;
     if (!record || !payment || record.saved) return;
     const file = input.files && input.files[0] ? input.files[0] : null;
+    // Replacing a proof must not silently retain the old receipt's date.
+    if(payment.payment_proof || !payment.payment_date_manual){
+      payment.payment_date='';
+      payment.payment_date_manual=false;
+    }
+    payment.ocr_date='';
     payment.payment_proof = file;
     payment.payment_reference='';
     payment.ocr_reference='';
