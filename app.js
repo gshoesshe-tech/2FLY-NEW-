@@ -26,6 +26,10 @@
   let fulfillmentStateByOrder = new Map();
   let fulfillmentShipmentsByOrder = new Map();
   let orderWorkflowTab = 'all';
+  let photoActive={phase:'idle',ids:new Set(),checkedAt:null};
+  let photoCompleted={phase:'idle',key:'',ids:new Set(),unknown:0,total:0};
+  let photoActiveRequest=null, photoAuditGeneration=0;
+  const completedPhotoLimit=100;
   const selectedOrderIds = new Set();
   const SAVED_FILTERS_KEY = '2fly.dailyOps.orderFilters.v1';
 
@@ -776,16 +780,95 @@
   }
 
 
+  // Dispatch shop proof means an original/parcel photo linked to the exact order ID,
+  // not a payment screenshot, waybill-only photo, or a missing-item photo.
+  const photoEligible=order=>!closed(order)&&['jnt','lalamove'].includes(order.fulfillment_method);
+  const photoCompletedMode=()=>TF.$('orderFilter')?.value==='delivered';
+  const activePhotoEligible=order=>photoEligible(order)&&order.status!=='delivered';
+  function photoMissing(order){
+    if(photoCompletedMode())return photoCompleted.phase==='ready'&&photoCompleted.ids.has(order.id);
+    return photoActive.phase==='ready'&&activePhotoEligible(order)&&!photoActive.ids.has(order.id);
+  }
+  function photoNotice(){
+    const el=TF.$('dispatchPhotoNotice');if(!el)return;
+    el.classList.toggle('hidden',orderWorkflowTab!=='no-photo');
+    if(orderWorkflowTab!=='no-photo')return;
+    const completed=photoCompletedMode(),state=completed?photoCompleted:photoActive;
+    const title=TF.$('dispatchPhotoHeadline'),message=TF.$('dispatchPhotoMessage');
+    const refresh=TF.$('refreshDispatchPhotoBtn');refresh.disabled=Boolean(photoActiveRequest&&!completed)||state.phase==='loading';
+    if(state.phase==='error'){
+      title.textContent='Dispatch photo check unavailable';
+      message.textContent=!completed&&state.quota?'Dispatch has reached its daily database read limit. Photo status cannot be verified until Dispatch resumes.':'No orders are classified as missing until Dispatch responds. Refresh Photos to retry.';
+    }else if(state.phase==='limit'){
+      title.textContent='Choose a smaller delivered-order date range';
+      message.textContent=`${state.total} matching delivered orders. Choose a date range or search for at most ${completedPhotoLimit} orders per completed-order audit.`;
+    }else if(state.phase!=='ready'){
+      title.textContent=completed?'Checking completed orders…':'Checking Dispatch photos…';
+      message.textContent=completed?'Comparing each selected delivered order with its linked parcel photos.':'Reading the live Dispatch parcel-proof index. Missing orders appear only after a complete check.';
+    }else if(completed){
+      title.textContent=`${state.ids.size.toLocaleString()} delivered orders without linked parcel photos`;
+      message.textContent=`${state.total-state.unknown} of ${state.total} checked${state.unknown?', '+state.unknown+' could not be checked and are excluded':''}. Refresh Photos to check again.`;
+    }else{
+      title.textContent='Active J&T / Lalamove orders without linked parcel photos';
+      message.textContent='Includes orders still awaiting payment or packing. A missing photo alone does not mean the parcel was packed or shipped. Choose Status → Delivered to audit completed orders by date. Walk-ins and cancelled/refunded orders are excluded.'+(state.checkedAt?' Last checked '+TF.formatDateTime(state.checkedAt)+'.':'');
+    }
+  }
+  async function refreshActivePhotoIndex(force=false){
+    if(photoActiveRequest)return photoActiveRequest;
+    if(!isListPage()||!has('ordersTabNoPhoto'))return;
+    if(photoActive.phase!=='ready')photoActive={phase:'loading',ids:new Set(),checkedAt:null};
+    refreshWorkflowTabs();photoNotice();
+    photoActiveRequest=(async()=>{
+      try{
+        if(!window.NumbersDispatch?.packedAlerts)throw new Error('Dispatch connection unavailable');
+        const rows=await window.NumbersDispatch.packedAlerts(force);
+        photoActive={phase:'ready',ids:new Set(rows.keys()),checkedAt:new Date().toISOString()};
+      }catch(error){
+        console.warn('Dispatch proof index unavailable:',error.message);
+        photoActive={phase:'error',ids:new Set(),checkedAt:null,quota:/daily row read limit|free tier daily|D1.*limit/i.test(error.message)};
+      }
+    })().finally(()=>{
+      photoActiveRequest=null;
+      if(orderWorkflowTab==='no-photo'&&!photoCompletedMode())renderOrders();else refreshWorkflowTabs();
+    });
+    return photoActiveRequest;
+  }
+  function syncCompletedPhotoAudit(force=false){
+    if(orderWorkflowTab!=='no-photo'||!photoCompletedMode())return;
+    const candidates=filterRows(true),key=candidates.map(o=>o.id).sort().join(',');
+    if(!force&&photoCompleted.key===key&&photoCompleted.phase!=='idle')return;
+    const generation=++photoAuditGeneration;
+    photoCompleted={phase:'loading',key,ids:new Set(),unknown:0,total:candidates.length};
+    if(candidates.length>completedPhotoLimit){photoCompleted.phase='limit';return;}
+    if(!candidates.length){photoCompleted.phase='ready';return;}
+    const missing=new Set();let unknown=0,index=0,stop=false;
+    async function scan(){
+      while(!stop&&index<candidates.length&&generation===photoAuditGeneration&&orderWorkflowTab==='no-photo'&&photoCompletedMode()){
+        const order=candidates[index++];
+        try{if(!await window.NumbersDispatch.checkParcelProof(order.id))missing.add(order.id);}
+        catch(error){unknown++;if([401,403,429,500,502,503,504].includes(error?.status))stop=true;}
+      }
+    }
+    Promise.all(Array.from({length:Math.min(4,candidates.length)},scan)).then(()=>{
+      if(generation!==photoAuditGeneration)return;
+      unknown+=candidates.length-index;
+      photoCompleted={phase:unknown===candidates.length?'error':'ready',key,ids:missing,unknown,total:candidates.length};
+      if(orderWorkflowTab==='no-photo'&&photoCompletedMode())renderOrders();
+    });
+  }
   function workflowMatches(order) {
     if (orderWorkflowTab === 'delayed') return isDelayedOrder(order);
     if (orderWorkflowTab === 'late') return isLateInputOrder(order);
     if (orderWorkflowTab === 'hold') return isHeldOrder(order);
+    if (orderWorkflowTab === 'no-photo') return photoEligible(order)&&(photoCompletedMode()?order.status==='delivered':order.status!=='delivered');
     return true;
   }
 
   function workflowBadges(order) {
     if(closed(order))return '';
     const badges=[];
+    if (!isOldOrder(order)&&isListedForPacking(order)) badges.push('<span class="order-ops-badge listed">✓ Listed in Notebook</span>');
+    if (orderWorkflowTab==='no-photo'&&photoMissing(order)) badges.push('<span class="order-ops-badge no-photo">No linked parcel photo</span>');
     if (isHeldOrder(order)) badges.push('<span class="order-ops-badge hold">NEEDS ATTENTION</span>');
     if (isPartiallyShippedOrder(order)) badges.push('<span class="order-ops-badge late">PARTIALLY SHIPPED</span>');
     if (isDelayedOrder(order)) badges.push('<span class="order-ops-badge delay">DELAYED</span>');
@@ -805,6 +888,13 @@
     TF.$('ordersTabDelayed').textContent=counts.delayed.toLocaleString();
     TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
     TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
+    if(has('ordersTabNoPhoto')){
+      const completed=orderWorkflowTab==='no-photo'&&photoCompletedMode();
+      const state=completed?photoCompleted:photoActive;
+      TF.$('ordersTabNoPhoto').textContent=state.phase==='ready'
+        ?(completed?state.ids.size:orders.filter(o=>activePhotoEligible(o)&&!photoActive.ids.has(o.id)).length).toLocaleString()
+        :state.phase==='error'||state.phase==='limit'?'!':'…';
+    }
     if (TF.$('ordersKpiTotal')) TF.$('ordersKpiTotal').textContent=counts.all.toLocaleString();
     if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)&&['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0).length.toLocaleString();
     if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
@@ -903,7 +993,7 @@
     });
   }
 
-  function filterRows() {
+  function filterRows(ignorePhoto=false) {
     const query = TF.$('orderSearch').value.trim().toLowerCase();
     const statusFilter = TF.$('orderFilter').value;
     const paymentFilter = TF.$('orderPaymentFilter').value;
@@ -934,6 +1024,7 @@
       if (paymentFilter === 'unpaid' && (TF.num(order.pending_payment_count) > 0 || order.payment_status !== 'unpaid')) return false;
       if (paymentFilter === 'partial' && (TF.num(order.pending_payment_count) > 0 || order.payment_status !== 'partial')) return false;
       if (paymentFilter === 'paid' && !['paid', 'overpaid'].includes(order.payment_status)) return false;
+      if (orderWorkflowTab==='no-photo'&&!ignorePhoto&&!photoMissing(order))return false;
       return true;
     });
     return sortRows(rows);
@@ -1017,7 +1108,7 @@
     if(order.status==='ready_to_ship'&&isJnt(order)&&(fulfillmentShipmentsByOrder.get(order.id)||[]).some(p=>['awaiting_pickup','awaiting_tracking'].includes(p.status)))return '<span class="workflow-status packed">Awaiting Tracking</span>';
     if (order.status === 'ready_to_ship') return '<span class="workflow-status packed">Packed</span>';
     if (['draft','payment_review','confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status) || TF.num(order.pending_payment_count)>0 || !['confirmed','ready_to_pack'].includes(order.status))) {
-      return '<span class="workflow-status waiting-payment">Listed · Waiting Payment</span>';
+      return '<span class="workflow-status ready">Listed</span>';
     }
     if (['confirmed','ready_to_pack'].includes(order.status) && isListedForPacking(order)) return '<span class="workflow-status ready">Ready to Pack</span>';
     return simpleStatusPill(order);
@@ -1032,7 +1123,7 @@
       ? `<button class="order-mini-action active-late" data-action="clearLateInput" data-id="${order.id}">Clear Late Input</button>`
       : `<button class="order-mini-action" data-action="markLateInput" data-id="${order.id}">△ Mark Late Input</button>`;
     const notebook = TF.can('edit_orders') && !isOldOrder(order) && !isListedForPacking(order) && (!['paid','overpaid'].includes(order.payment_status)||TF.num(order.pending_payment_count)>0||!hasFulfillment(order)) && ['draft','payment_review','confirmed','ready_to_pack'].includes(order.status)
-      ? `<button class="order-mini-action notebook-action" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`
+      ? `<button class="order-mini-action notebook-action" data-action="listNotebook" data-id="${order.id}">▣ Mark as Listed</button>`
       : '';
     const hold = isHeldOrder(order)
       ? ''
@@ -1040,12 +1131,20 @@
     return `<div class="order-mini-actions">${notebook}${delayed}${late}${hold}</div>`;
   }
 
-  async function listFromOrders(order) {
-    if (!confirm(`Confirm ${order.order_number} is already written in the preparing notebook?`)) return;
-    const result = await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'list'});
-    if (result.error) throw result.error;
-    TF.toast(`${order.order_number} listed in notebook`);
-    await loadOrders();
+  async function listFromOrders(order,button) {
+    if(isListedForPacking(order))return;
+    if (!confirm(`Mark ${order.order_number} as listed in the preparing notebook? Payment verification is separate.`)) return;
+    if(button)button.disabled=true;
+    try{
+      const result = await TF.state.supa.rpc('fulfillment_action_v2',{p_order_id:order.id,p_action:'list'});
+      if (result.error) throw result.error;
+      if(result.data?.ok!==true)throw new Error('Notebook listing could not be confirmed. Refresh and retry.');
+      const saved=await TF.state.supa.from('fulfillment_order_state_v2').select('*').eq('order_id',order.id).maybeSingle();
+      if(saved.error||!saved.data?.listed_at)throw new Error('Listing was submitted but could not be verified. Refresh the order before retrying.');
+      fulfillmentStateByOrder.set(order.id,saved.data);
+      renderOrders();
+      TF.toast(`${order.order_number} listed in notebook`);
+    }finally{if(button)button.disabled=false;}
   }
 
   async function startPackingFromOrders(order) {
@@ -1127,7 +1226,7 @@
 
     if (['confirmed','ready_to_pack'].includes(order.status)) {
       if (!hasFulfillment(order)) return `<button class="workflow-primary" data-action="view" data-id="${order.id}">Set Fulfillment</button>`;
-      if (!isListedForPacking(order)) return `<button class="workflow-primary" data-action="listNotebook" data-id="${order.id}">▣ Listed in Notebook</button>`;
+      if (!isListedForPacking(order)) return `<button class="workflow-primary" data-action="listNotebook" data-id="${order.id}">▣ Mark as Listed</button>`;
       return `<button class="workflow-primary" data-action="startPackingV2" data-id="${order.id}">◇ Start Packing</button>`;
     }
     if (order.status==='packing') return `<button class="workflow-primary" data-action="markPackedV2" data-id="${order.id}">✓ Mark Packed</button>`;
@@ -1178,6 +1277,8 @@
         ${fulfillmentBadge(order)}
         ${workflowStatusPill(order)}
         ${paymentLabel}
+        ${!isOldOrder(order)&&isListedForPacking(order)?'<span class="order-ops-badge listed">✓ Listed in Notebook</span>':''}
+        ${orderWorkflowTab==='no-photo'&&photoMissing(order)?'<span class="order-ops-badge no-photo">No linked parcel photo</span>':''}
         ${isDelayedOrder(order)?'<span class="mobile-chip delayed">Delayed</span>':''}
         ${isLateInputOrder(order)?'<span class="mobile-chip late">Late Input</span>':''}
       </div>
@@ -1200,7 +1301,16 @@
 
   function renderOrders() {
     if (!isListPage() || !ordersLoaded) return;
-    refreshWorkflowTabs();
+    if(orderWorkflowTab==='no-photo'&&photoCompletedMode())syncCompletedPhotoAudit();
+    refreshWorkflowTabs();photoNotice();
+    if(orderWorkflowTab==='no-photo'){
+      const state=photoCompletedMode()?photoCompleted:photoActive;
+      if(state.phase!=='ready'){
+        TF.$('orderResultCount').textContent=state.phase==='loading'||state.phase==='idle'?'Checking photos…':'Photo check unavailable';
+        TF.$('ordersTable').innerHTML='<div class="empty">'+TF.esc(state.phase==='limit'?'Narrow the date range to check delivered orders.':state.phase==='error'?'Dispatch could not be checked. Refresh Photos to retry.':'Checking Dispatch photos…')+'</div>';
+        visibleOrders=[];selectedOrderIds.clear();updateBulkBar();return;
+      }
+    }
     const matches = filterRows();
     const filterKey=JSON.stringify([orderWorkflowTab,...['orderSearch','orderDateBasis','orderDatePreset','orderFilter','orderPaymentFilter','orderFulfillmentFilter','orderSort','orderStartDate','orderEndDate'].map(id=>TF.$(id)?.value)]);
     if(filterKey!==lastFilterKey){orderPage=0;lastFilterKey=filterKey;}
@@ -1208,6 +1318,7 @@
     orderPage=Math.min(orderPage,pageCount-1);
     const rows=matches.slice(orderPage*orderPageSize,(orderPage+1)*orderPageSize);
     visibleOrders=rows.filter(o=>!closed(o));
+    if(orderWorkflowTab==='no-photo'){const matchingIds=new Set(matches.map(o=>o.id));for(const id of selectedOrderIds)if(!matchingIds.has(id))selectedOrderIds.delete(id);}
     [...selectedOrderIds].forEach((id) => { if (!orders.some((order) => order.id === id && !closed(order))) selectedOrderIds.delete(id); });
     TF.$('orderResultCount').textContent = `${matches.length.toLocaleString()} order${matches.length === 1 ? '' : 's'}`;
     TF.$('ordersTable').className = 'table-wrap orders-clean-table-wrap';
@@ -1347,7 +1458,7 @@
       if (!dates.includes(payment.payment_date)) dates.push(payment.payment_date);
       paymentDatesByOrder.set(payment.order_id, dates.sort());
     });
-    if (isListPage()) renderOrders();
+    if (isListPage()) {renderOrders();refreshActivePhotoIndex();}
     if (editId && isEntryPage()) {
       const order = orders.find((row) => row.id === editId);
       history.replaceState({}, '', './new-order.html');
@@ -1849,7 +1960,7 @@ Thank you for ordering!`
         if (button.dataset.action === 'complete') await completeOrder(order);
         if (button.dataset.action === 'hold') await setOrderHold(order,true);
         if (button.dataset.action === 'releaseHold') await setOrderHold(order,false);
-        if (button.dataset.action === 'listNotebook') await listFromOrders(order);
+        if (button.dataset.action === 'listNotebook') await listFromOrders(order,button);
         if (button.dataset.action === 'startPackingV2') await startPackingFromOrders(order);
         if(button.dataset.action==='parcelStep'){
           button.disabled=true;
@@ -2016,6 +2127,10 @@ Thank you for ordering!`
       let searchTimer;
       TF.$('orderSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(renderOrders,120);});
       TF.$('orderFilter').addEventListener('change',()=>{
+        if(!photoCompletedMode()&&photoCompleted.phase==='loading'){photoAuditGeneration++;photoCompleted={phase:'idle',key:'',ids:new Set(),unknown:0,total:0};}
+        if(orderWorkflowTab==='no-photo'&&photoCompletedMode()&&TF.$('orderDatePreset').value==='all'){
+          TF.$('orderDatePreset').value='today';updateOrderDateControls();
+        }
         if(TF.$('orderFilter').value==='closed'){
           orderWorkflowTab='all';
           TF.$('orderPaymentFilter').value='all';
@@ -2037,10 +2152,31 @@ Thank you for ordering!`
       TF.$('ordersTable').addEventListener('click', tableAction);
       document.querySelectorAll('[data-order-workflow]').forEach((button) => button.addEventListener('click', () => {
         orderWorkflowTab = button.dataset.orderWorkflow || 'all';
-        if (orderWorkflowTab === 'delayed' || orderWorkflowTab === 'late') TF.$('orderSort').value = 'oldest_order';
+        if (['delayed','late','no-photo'].includes(orderWorkflowTab)) TF.$('orderSort').value = 'oldest_order';
+        if(orderWorkflowTab==='no-photo'){
+          if(TF.$('orderFilter').value==='closed')TF.$('orderFilter').value='all';
+          if(photoCompletedMode()&&TF.$('orderDatePreset').value==='all') {TF.$('orderDatePreset').value='today';updateOrderDateControls();}
+          if(!photoCompletedMode())refreshActivePhotoIndex();
+        }else{photoAuditGeneration++;photoCompleted={phase:'idle',key:'',ids:new Set(),unknown:0,total:0};}
         selectedOrderIds.clear();
         renderOrders();
       }));
+      TF.$('refreshDispatchPhotoBtn')?.addEventListener('click',()=>{
+        if(photoCompletedMode()){syncCompletedPhotoAudit(true);renderOrders();}
+        else refreshActivePhotoIndex(true);
+      });
+      if(has('ordersTabNoPhoto')){
+        window.addEventListener('twofly:parcel-proof-index',event=>{
+          if(!ordersLoaded||photoActiveRequest)return;
+          const detail=event.detail||{};
+          photoActive=detail.error?{phase:'error',ids:new Set(),quota:detail.quota,checkedAt:null}:
+            {phase:'ready',ids:new Set(detail.ids||[]),checkedAt:detail.checkedAt};
+          if(orderWorkflowTab==='no-photo'&&!photoCompletedMode())renderOrders();else refreshWorkflowTabs();
+        });
+        const autoPhotoRefresh=()=>{if(!document.hidden&&ordersLoaded&&orderWorkflowTab==='no-photo'&&!photoCompletedMode())refreshActivePhotoIndex();};
+        setInterval(autoPhotoRefresh,60000);
+        document.addEventListener('visibilitychange',autoPhotoRefresh);
+      }
     }
     if (has('orderDialog')) {
       TF.$('closeOrderDialog').addEventListener('click', () => TF.$('orderDialog').close());
@@ -2064,3 +2200,4 @@ ${itemText(activeItems)}`, 'Order details copied'));
   }).catch((error) => TF.fail(error, 'Orders failed'));
 
 })();
+

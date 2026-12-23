@@ -7,3 +7,11 @@
 .dispatch-proof-grid figcaption{font-size:.875rem;line-height:1.5;margin-top:8px}
 .dispatch-proof-record summary{cursor:pointer;padding:8px 0}
 .dispatch-proof-section [data-proof-message]:empty{display:none}
+
+
+.dispatch-photo-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--border,#344050);border-radius:10px;padding:12px 14px;margin:0 0 12px;background:rgba(56,139,253,.06)}
+.dispatch-photo-notice.hidden{display:none!important}
+.dispatch-photo-notice p{margin:4px 0 0;font-size:.82rem;line-height:1.45}
+.order-ops-badge.listed{background:rgba(76,157,255,.15);color:#b7d8ff}
+.order-ops-badge.no-photo{background:rgba(245,158,11,.16);color:#f4bd66}
+@media(max-width:760px){.order-workflow-tabs:not([aria-label]){grid-template-columns:repeat(3,minmax(82px,1fr))}.dispatch-photo-notice{align-items:flex-start}.dispatch-photo-notice .btn{width:100%}}

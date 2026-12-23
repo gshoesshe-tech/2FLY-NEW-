@@ -8,10 +8,47 @@
   async function request(path,options={}) {
     const result=await TF.state.supa.auth.getSession();
     if(result.error||!result.data.session)throw new Error('Sign in to Numbers again.');
-    const response=await fetch(base+'/integrated/bridge'+path,{...options,
+    const response=await fetch(base+'/integrated/bridge'+path,{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(20000):undefined,...options,
       headers:{Authorization:'Bearer '+result.data.session.access_token,...options.headers}});
-    if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.error||'Dispatch is unavailable. Try again.');}
+    if(!response.ok){const d=await response.json().catch(()=>({}));throw Object.assign(new Error(d.error||'Dispatch is unavailable. Try again.'),{status:response.status});}
     return response;
+  }
+  // Shared metadata-only fetch: a complete positive index of non-delivered orders
+  // with a linked shop parcel photo. Never interpret an unavailable page as no proof.
+  let packedAlertsRequest=null,packedAlertsCache=null,packedAlertsError=null;
+  function packedAlerts(force=false){
+    if(packedAlertsRequest)return packedAlertsRequest;
+    // The proof alert and missing-photo tab use the same index, not two full D1 scans.
+    if(packedAlertsError&&Date.now()-packedAlertsError.at<60000)return Promise.reject(packedAlertsError.error);
+    if(!force&&packedAlertsCache&&Date.now()-packedAlertsCache.at<55000)return Promise.resolve(packedAlertsCache.rows);
+    packedAlertsRequest=(async()=>{
+      const rows=new Map();
+      for(let offset=0;offset<50000;offset+=50){
+        const data=await (await request('/packed-alerts?offset='+offset)).json();
+        if(!Array.isArray(data.orders)||typeof data.more!=='boolean')throw new Error('Invalid Dispatch proof response.');
+        for(const order of data.orders){if(typeof order.id!=='string')throw new Error('Invalid Dispatch proof order.');rows.set(order.id,order);}
+        if(!data.more)return rows;
+      }
+      throw new Error('Dispatch proof index is incomplete.');
+    })().then(rows=>{packedAlertsCache={rows,at:Date.now()};packedAlertsError=null;
+      window.dispatchEvent(new CustomEvent('twofly:parcel-proof-index',{detail:{ids:[...rows.keys()],checkedAt:new Date().toISOString()}}));return rows;})
+      .catch(error=>{packedAlertsCache=null;packedAlertsError={error,at:Date.now()};
+        window.dispatchEvent(new CustomEvent('twofly:parcel-proof-index',{detail:{error:true,quota:/daily row read limit|free tier daily|D1.*limit/i.test(error.message)}}));throw error;})
+      .finally(()=>{packedAlertsRequest=null;});
+    return packedAlertsRequest;
+  }
+  function hasParcelProof(records){
+    if(!Array.isArray(records))throw new Error('Invalid Dispatch proof response.');
+    for(const record of records){
+      if(!record||typeof record.kind!=='string'||(record.kind==='shipped'&&!Array.isArray(record.photos)))throw new Error('Invalid Dispatch proof record.');
+    }
+    return records.some(record=>record.kind==='shipped'&&record.photos.some(photo=>
+      photo&&['original','parcel'].includes(photo.stage)&&typeof photo.path==='string'&&photo.path.trim()));
+  }
+  async function checkParcelProof(id){
+    const response=await request('/proofs?order_id='+encodeURIComponent(id));
+    const data=await response.json();
+    return hasParcelProof(data.records);
   }
   function release(){observer?.disconnect();urls.forEach(URL.revokeObjectURL);urls=[];}
   function close(){generation++;orderId=null;clearInterval(timer);release();content?.replaceChildren();}
@@ -60,7 +97,7 @@
       const img=document.createElement('img');img.src=url;img.alt='Shipment proof — open full photo';link.replaceChildren(img);
     }catch(e){if(run===generation&&link.isConnected){link.removeAttribute('href');link.textContent=e.message;}}
   }
-  window.NumbersDispatch={show(id){
+  window.NumbersDispatch={packedAlerts,checkParcelProof,show(id){
     ensureSection();generation++;release();orderId=id;content.replaceChildren();delete content.dataset.signature;
     message.textContent='Loading Dispatch proof…';load(true);clearInterval(timer);
     timer=setInterval(()=>{if(document.visibilityState==='visible')load();},20000);
@@ -91,10 +128,7 @@
       async function refresh(){
         if(loading||document.hidden)return;loading=true;
         try{
-          const rows=new Map();let offset=0,more;
-          do{const d=await (await request('/packed-alerts?offset='+offset)).json();
-            for(const o of d.orders)rows.set(o.id,o);offset+=50;more=d.more;
-          }while(more);
+          const rows=await packedAlerts();
           summary.textContent='Packed proof · '+rows.size;
           if(previous && [...rows.keys()].some(id=>!previous.has(id)))TF.toast('New packed parcel proof — open Packed proof to review.');
           previous=new Set(rows.keys());list.replaceChildren();
@@ -107,3 +141,4 @@
     if(TF.isManagement())await check();
   }).catch(()=>{});
 })();
+

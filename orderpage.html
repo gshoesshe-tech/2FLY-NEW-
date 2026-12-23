@@ -6,12 +6,12 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>Orders | 2FLY Daily Ops</title>
 <link href="./styles.css" rel="stylesheet"/>
-<link href="./dispatch-proof.css" rel="stylesheet"/>
+<link href="./dispatch-proof.css?v=20261223-photo" rel="stylesheet"/>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./config.js"></script>
 <script defer="" src="./common.js"></script>
-<script defer="" src="./dispatch-proof.js"></script>
-<script defer="" src="./app.js"></script>
+<script defer="" src="./dispatch-proof.js?v=20261223-photo"></script>
+<script defer="" src="./app.js?v=20261223-photo"></script>
 <style>.record-hidden{display:none!important}.order-workflow-tabs[aria-label="Order operation"]{grid-template-columns:max-content max-content max-content!important}</style></head>
 <body data-page="orders" data-required-role="team">
 <div class="toast" id="toast"></div>
@@ -31,6 +31,11 @@
   <button class="order-workflow-tab" type="button" data-order-workflow="delayed">Delayed <span id="ordersTabDelayed">—</span></button>
   <button class="order-workflow-tab" type="button" data-order-workflow="late">Late Input <span id="ordersTabLate">—</span></button>
   <button class="order-workflow-tab" type="button" data-order-workflow="hold">Needs Attention <span id="ordersTabHold">—</span></button>
+  <button class="order-workflow-tab" type="button" data-order-workflow="no-photo">No Dispatch Photo <span id="ordersTabNoPhoto">—</span></button>
+</div>
+<div id="dispatchPhotoNotice" class="dispatch-photo-notice hidden" role="status" aria-live="polite">
+  <div><strong id="dispatchPhotoHeadline">Checking Dispatch photos…</strong><p id="dispatchPhotoMessage" class="muted"></p></div>
+  <button type="button" class="btn" id="refreshDispatchPhotoBtn">Refresh Photos</button>
 </div>
 
 <section class="orders-workflow-kpis">
@@ -140,3 +145,4 @@
 </dialog>
 </body>
 </html>
+
