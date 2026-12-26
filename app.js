@@ -10,6 +10,10 @@
   const closed = order => ['cancelled','refunded'].includes(order?.status);
   const closedLabel = order => order.status==='refunded'?'Refunded':'Cancelled';
   const isOldOrder = order => order?.ops_scope==='legacy';
+  let dispatchDoneIds=new Set();
+  function dispatchDone(order){
+    return Boolean(order && !closed(order) && order.status!=='delivered' && dispatchDoneIds.has(order.id));
+  }
   let ordersLoaded=false;
   let orderLoadVersion=0;
   const orderPageSize=50;
@@ -761,11 +765,11 @@
   }
 
   function isLateInputOrder(order) {
-    return order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.late_input);
+    return !dispatchDone(order) && order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.late_input);
   }
 
   function isDelayedOrder(order) {
-    return order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.delayed);
+    return !dispatchDone(order) && order?.status !== 'delivered' && Boolean(fulfillmentState(order)?.delayed);
   }
 
   function isHeldOrder(order) {
@@ -784,7 +788,7 @@
   // not a payment screenshot, waybill-only photo, or a missing-item photo.
   const photoEligible=order=>!closed(order)&&['jnt','lalamove'].includes(order.fulfillment_method);
   const photoCompletedMode=()=>TF.$('orderFilter')?.value==='delivered';
-  const activePhotoEligible=order=>photoEligible(order)&&order.status!=='delivered';
+  const activePhotoEligible=order=>!dispatchDone(order)&&photoEligible(order)&&order.status!=='delivered';
   function photoMissing(order){
     if(photoCompletedMode())return photoCompleted.phase==='ready'&&photoCompleted.ids.has(order.id);
     return photoActive.phase==='ready'&&activePhotoEligible(order)&&!photoActive.ids.has(order.id);
@@ -879,12 +883,22 @@
   function refreshWorkflowTabs() {
     if (!has('ordersTabAll')) return;
     const counts={
-      all:orders.filter(o=>!closed(o)).length,
+      all:orders.filter(o=>!closed(o)&&!dispatchDone(o)&&o.status!=='delivered').length,
       delayed:orders.filter(isDelayedOrder).length,
       late:orders.filter(isLateInputOrder).length,
       hold:orders.filter(isHeldOrder).length
     };
     TF.$('ordersTabAll').textContent=counts.all.toLocaleString();
+    const filter=TF.$('orderFilter');
+    const option=filter?.querySelector('option[value="delivered"]');
+    if(option)option.textContent='Delivered (incl. internal Dispatch)';
+    const coverage=TF.$('ordersDataCoverage');
+    if(coverage){
+      let note=TF.$('dispatchDoneSummary');
+      if(!note){note=document.createElement('div');note.id='dispatchDoneSummary';note.className='muted';coverage.after(note);}
+      const count=orders.filter(dispatchDone).length;
+      note.textContent=count?count+' Delivered · Dispatch (internal). Use the Delivered filter to review. Courier receipt and payment are tracked separately.':'';
+    }
     TF.$('ordersTabDelayed').textContent=counts.delayed.toLocaleString();
     TF.$('ordersTabLate').textContent=counts.late.toLocaleString();
     TF.$('ordersTabHold').textContent=counts.hold.toLocaleString();
@@ -896,9 +910,9 @@
         :state.phase==='error'||state.phase==='limit'?'!':'…';
     }
     if (TF.$('ordersKpiTotal')) TF.$('ordersKpiTotal').textContent=counts.all.toLocaleString();
-    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)&&['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0).length.toLocaleString();
-    if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
-    if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>order.status==='ready_to_ship').length.toLocaleString();
+    if (TF.$('ordersKpiReady')) TF.$('ordersKpiReady').textContent=orders.filter(order=>!dispatchDone(order)&&['confirmed','ready_to_pack'].includes(order.status)&&isListedForPacking(order)&&!isHeldOrder(order)&&['paid','overpaid'].includes(order.payment_status)&&TF.num(order.pending_payment_count)<=0).length.toLocaleString();
+    if (TF.$('ordersKpiPacking')) TF.$('ordersKpiPacking').textContent=orders.filter(order=>!dispatchDone(order)&&order.status==='packing'&&!isHeldOrder(order)).length.toLocaleString();
+    if (TF.$('ordersKpiPacked')) TF.$('ordersKpiPacked').textContent=orders.filter(order=>!dispatchDone(order)&&order.status==='ready_to_ship').length.toLocaleString();
     if (TF.$('ordersKpiHold')) TF.$('ordersKpiHold').textContent=counts.hold.toLocaleString();
     document.querySelectorAll('[data-order-workflow]').forEach((button)=>button.classList.toggle('active',button.dataset.orderWorkflow===orderWorkflowTab));
   }
@@ -1009,9 +1023,13 @@
       if(statusFilter==='closed'||!workflowMatches(order))return false;
       if (!searchMatch || !dateMatch(order, start, end)) return false;
       if (fulfillment !== 'all' && order.fulfillment_method !== fulfillment) return false;
+      const internal=dispatchDone(order);
+      if(orderWorkflowTab==='all' && statusFilter==='all' && !query && paymentFilter==='all' && (internal||order.status==='delivered'))return false;
+      if(internal && ['pending','processing','packing','ready_to_ship','unlisted','listed','packed'].includes(statusFilter))return false;
       if(statusFilter!=='all'){
         const parcels=fulfillmentShipmentsByOrder.get(order.id)||[];
         const stages={
+          delivered:internal||order.status==='delivered',
           unlisted:isUnlisted(order),
           listed:isListedForPacking(order)&&['draft','payment_review','confirmed','ready_to_pack'].includes(order.status),
           needs_waybill:parcels.some(p=>p.status==='needs_waybill'),
@@ -1099,6 +1117,7 @@
   }
 
   function workflowStatusPill(order) {
+    if(dispatchDone(order))return '<span class="pill simple-order-status ok">Delivered · Dispatch (internal)</span>';
     if(closed(order))return TF.statusPill(order.status);
     if (isOldOrder(order)) return simpleStatusPill(order);
     if (isHeldOrder(order)) return '<span class="workflow-status hold">On Hold</span>';
@@ -1115,6 +1134,7 @@
   }
 
   function secondaryWorkflowActions(order) {
+    if(dispatchDone(order))return '';
     if (!TF.can('edit_orders') || ['cancelled','refunded','delivered'].includes(order.status)) return '';
     const delayed = isDelayedOrder(order)
       ? `<button class="order-mini-action active-delay" data-action="clearDelayed" data-id="${order.id}">Clear Delayed</button>`
@@ -1206,6 +1226,7 @@
   }
 
   function primaryOrderAction(order) {
+    if(dispatchDone(order))return '<span class="action-state completed">Packing complete</span>';
     if(closed(order))return '<span class="action-state cancelled">Record only</span>';
     if (isOldOrder(order)) {
       if (['cancelled','refunded'].includes(order.status)) return '<span class="action-state cancelled">Cancelled</span>';
@@ -1412,7 +1433,7 @@
     if(version!==orderLoadVersion)return;
     const relatedIds=(newOperation||editId)&&orderRows.length<=100?orderRows.map(r=>r.id):null;
     const related=(table,columns,options)=>relatedIds?.length===0?Promise.resolve([]):fetchAllRows(table,columns,{...options,ids:relatedIds});
-    const [paymentRows, itemRows, fulfillmentRows, shipmentRows] = await Promise.all([
+    const [paymentRows, itemRows, fulfillmentRows, shipmentRows, doneRows] = await Promise.all([
       related('payments', 'order_id,payment_date,status', {
         eq: { status: 'verified' },
         order: [{ column: 'payment_date', ascending: true },{column:'id',ascending:true}]
@@ -1429,8 +1450,10 @@
       related('fulfillment_shipments_v2', 'id,order_id,status,parcel_number,tracking_number', {
         order: [{ column: 'parcel_number', ascending: true },{column:'id',ascending:true}]
       })
+      ,related('fulfillment_events_v2','order_id',{eq:{action:'internal_delivered_dispatch'},order:[{column:'id',ascending:true}]})
     ]);
     if(version!==orderLoadVersion)return;
+    dispatchDoneIds=new Set(doneRows.map(row=>row.order_id));
     orders = orderRows;
     ordersLoaded=true;
     fulfillmentStateByOrder = new Map(fulfillmentRows.map((row) => [row.order_id,row]));
