@@ -13,9 +13,10 @@
   let fulfillmentEvents = [];
   let orderActivity = [];
 
+  let dispatchDoneIds=new Set();
   function statusGroup(order) {
     if (['cancelled', 'refunded'].includes(order.status)) return 'cancelled';
-    if (order.status === 'delivered') return 'delivered';
+    if (order.status === 'delivered'||dispatchDoneIds.has(order.id)) return 'delivered';
     if (order.status === 'shipped') return 'shipped';
     if (['draft', 'payment_review'].includes(order.status)) return 'pending';
     return 'processing';
@@ -160,7 +161,7 @@
 
   function renderStatus(selection) {
     const groups = [
-      ['pending', 'Pending'], ['processing', 'Processing'], ['shipped', 'Shipped'], ['delivered', 'Delivered']
+      ['pending', 'Pending'], ['processing', 'Processing'], ['shipped', 'Shipped'], ['delivered', 'Delivered (incl. internal Dispatch)']
     ];
     const total = Math.max(selection.selectedOrders.length, 1);
     TF.$('statusBreakdown').innerHTML = groups.map(([key, label]) => {
@@ -228,16 +229,16 @@
 
     const newOrders=orderRows.length;
     const notListed=orderRows.filter(order =>
-      ['confirmed','ready_to_pack'].includes(order.status) &&
+      !dispatchDoneIds.has(order.id) && ['confirmed','ready_to_pack'].includes(order.status) &&
       !stateMap.get(order.id)?.listed_at &&
       !stateMap.get(order.id)?.on_hold
     ).length;
     const awaitingPacking=orderRows.filter(order =>
-      ['confirmed','ready_to_pack'].includes(order.status) &&
+      !dispatchDoneIds.has(order.id) && ['confirmed','ready_to_pack'].includes(order.status) &&
       Boolean(stateMap.get(order.id)?.listed_at) &&
       !stateMap.get(order.id)?.on_hold
     ).length;
-    const packing=orderRows.filter(order=>order.status==='packing').length;
+    const packing=orderRows.filter(order=>!dispatchDoneIds.has(order.id)&&order.status==='packing').length;
     const packedToday=new Set(shipments.filter(row=>TF.isoDate(row.created_at)===today).map(row=>row.order_id)).size;
     const needsWaybill=shipments.filter(row=>row.status==='needs_waybill').length;
     const awaitingPickup=shipments.filter(row=>row.status==='awaiting_pickup').length;
@@ -247,7 +248,7 @@
       !row.historical_import && ['shipped','delivered'].includes(String(row.order_status||'')) && !row.invoice_sent_at
     ).map(row=>row.order_id)).size;
     const overdue=orderRows.filter(order =>
-      !['shipped','delivered'].includes(order.status) && TF.daysBetween(order.order_date||order.created_at)>=3
+      !dispatchDoneIds.has(order.id) && !['shipped','delivered'].includes(order.status) && TF.daysBetween(order.order_date||order.created_at)>=3
     ).length;
 
     const durations=orderRows.filter(order=>order.shipped_at&&order.order_date).map(order=>{
@@ -432,6 +433,7 @@
       fetchScoped('fulfillment_events_v2','id,order_id,actor_name,action,created_at',ids,orderSort),
       fetchScoped('v_order_activity_v14','id,order_id,new_status,created_at,full_name,email',ids,orderSort)
     ]);
+    dispatchDoneIds=new Set(eventRows.filter(row=>row.action==='internal_delivered_dispatch').map(row=>row.order_id));
     currentIds=new Set(ids);
     operationalOrders=orderRows;
     const orderMap=new Map(orderRows.map(row=>[row.id,row]));
